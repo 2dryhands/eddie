@@ -13,7 +13,7 @@ answer and keeps working.
 
 Eddie is a local browser canvas for reviewing `.md` and `.html` files written
 by an agent. One Node.js process on `127.0.0.1`, no dependencies, no account,
-nothing leaves your machine.
+your files never leave your machine.
 
 ## Quick start
 
@@ -48,8 +48,8 @@ calls `eddie await plan.md`, which blocks until the human responds.
   one spot.
 - **Ship it.** Final acceptance: the agent commits the work, reports back and
   closes the review.
-- **Hand off to chat.** Done pointing; the agent wraps up in the terminal
-  session instead.
+- **Hand off to chat.** You're done pointing; the agent carries on in the
+  terminal session.
 
 The interface speaks English and Russian (picked from the browser, switch with
 the RU/EN button) and works on a phone: at 390 px the panel moves under the
@@ -66,9 +66,9 @@ what's new.
 **Design scores.** A strip above the document takes a 1–10 score and an
 optional comment for the page on screen. The page can say what it was built
 with (`<meta name="eddie:design-skill">`, `<meta name="eddie:design-prompt">`)
-so the score lands on the right recipe; pages that declare nothing get an orange
-"design skill not declared" chip. Every score goes to the agent and is appended to a taste
-journal (`~/.eddie/ratings.jsonl`, override with `EDDIE_RATINGS`). For pages
+so the score is tied to the skill and prompt behind it; pages that declare nothing get an orange
+"design skill not declared" chip. Every score goes to the agent and is appended to a
+score log (`~/.eddie/ratings.jsonl`, override with `EDDIE_RATINGS`). For pages
 with several variants, `<html data-eddie-subject="…">` names the one being
 scored.
 
@@ -130,8 +130,8 @@ replacement, `before → after`), `verdict` (`approve` / `request-changes`) and
 ```
 
 Every `chat`, `annotation` and `edit` item is a task the agent closes with
-`eddie await <file> --resolve "fb-1:done:replaced Q3 with Q4"`, using an
-honest status (`done` / `answered` / `declined`). The reviewer sees each task
+`eddie await <file> --resolve "fb-1:done:replaced Q3 with Q4"`, using the
+matching status (`done` / `answered` / `declined`). The reviewer sees each task
 go from pending to resolved. The full agent-side contract is in
 [skills/eddie/SKILL.md](skills/eddie/SKILL.md).
 
@@ -158,7 +158,7 @@ connection at a time. Open more than that and the one you looked at longest ago
 pauses its live updates and says so in its header; click the chip to take it
 back. Everything else keeps working while paused: the document renders, notes
 still reach the agent. A new canvas always opens, however many tabs are
-already there. Current picture: `curl 127.0.0.1:4519/health`.
+already there. Current state: `curl 127.0.0.1:4519/health`.
 
 ## Security
 
