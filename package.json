@@ -32,6 +32,7 @@
     "hooks/",
     "skills/",
     "README.md",
+    "README.ru.md",
     "LICENSE"
   ],
   "engines": {
