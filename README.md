@@ -185,7 +185,9 @@ replacement, `before → after`, applied as-is), and `verdict`
 ```
 
 A note or chat message with a pasted, dropped or attached picture carries
-`images`: absolute paths to the files, for the agent to read.
+`images`: absolute paths to the files, for the agent to read. A page can
+send any other file the same way: `files` (data URLs, bare or
+`{ name, data }`, up to 10 MB each) arrive as absolute paths in `files`.
 
 Every item except `verdict` is a task the agent must close with
 `eddie await <file> --resolve "fb-1:done:replaced Q3 with Q4"`, using an

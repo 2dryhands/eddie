@@ -113,6 +113,11 @@ eddie await plan.md --ask "Which layout for the pricing block?" \
   Eddie's state dir (`~/.eddie/images/`). Read each one with your file/image
   tool before acting — it is usually the point of the note ("make it like
   this"). `text` may be empty when the picture says it all.
+- `files` (on `annotation` and `chat`, 2026-12-03) — any other file the page
+  sent (PDF, spreadsheet, CSV): absolute paths in `~/.eddie/files/`, named
+  sha256 + extension. Read each before acting. A page posts them in
+  `pc:queue` / `pc:queue-and-send` as `files: [dataURL | { name, data }]`,
+  ≤10 MB each, ≤10 per item.
 - `kind: "edit"` — the human selected text and typed a replacement. Carries
   `edit.before` and `edit.after`. Apply it to the artifact file as an
   **exact text replacement** of `before` with `after` — do not paraphrase,
