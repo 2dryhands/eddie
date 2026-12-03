@@ -97,7 +97,9 @@ flowchart TD
 ### Безопасность
 
 Сервер слушает только `127.0.0.1` и отклоняет запросы с чужим `Host`/`Origin`
-(защита от DNS rebinding). Просматриваемый артефакт рендерится в
+(защита от DNS rebinding). Отвечать через туннель с телефона можно только с
+адресов, которые ты сам вписал: `EDDIE_TRUSTED_HOSTS` или файл
+`~/.eddie/trusted-hosts` (по адресу на строку, по умолчанию пусто). Просматриваемый артефакт рендерится в
 sandboxed-iframe без `allow-same-origin` — скрипты внутри артефакта не
 могут дотянуться до чрома канваса. Внешних зависимостей у пакета нет; Mermaid
 подключается опционально с CDN (пиновая версия) и деградирует до показа
@@ -211,7 +213,9 @@ already there. To see the current picture: `curl 127.0.0.1:4519/health`
 ### Security
 
 The server listens on `127.0.0.1` only and rejects requests with a
-mismatched `Host`/`Origin` header (DNS-rebinding guard). The artifact under
+mismatched `Host`/`Origin` header (DNS-rebinding guard). To answer through a
+tunnel from a phone, list the tunnel hostname in `EDDIE_TRUSTED_HOSTS` or
+`~/.eddie/trusted-hosts` (one per line, empty by default). The artifact under
 review renders in a sandboxed iframe without `allow-same-origin` — scripts
 inside the artifact cannot reach into the canvas chrome. The package has no
 external dependencies; Mermaid loads optionally from a pinned CDN version

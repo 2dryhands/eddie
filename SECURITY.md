@@ -21,7 +21,9 @@ published and you are credited unless you ask not to be.
 Eddie is a local tool. Its security model:
 
 - The server binds to `127.0.0.1` only and rejects requests whose `Host` or
-  `Origin` header is not a loopback address (DNS-rebinding guard).
+  `Origin` header is not a loopback address (DNS-rebinding guard), unless the
+  owner listed that hostname in `EDDIE_TRUSTED_HOSTS` or `~/.eddie/trusted-hosts`
+  (empty by default) — meant for a tunnel that sits behind its own login.
 - The page under review renders in a sandboxed iframe without
   `allow-same-origin`, so its scripts cannot reach the canvas around it.
 - The package has no runtime dependencies. Mermaid loads from a pinned CDN

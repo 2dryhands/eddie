@@ -62,7 +62,8 @@ function usage() {
     '         --timeout-ms <n>  Return {status:"waiting"} after n ms (tests/debug only)',
     '  server: --port <n> --host <h>',
     '',
-    'Environment: EDDIE_PORT, EDDIE_STATE_DIR, EDDIE_IDLE_MS, EDDIE_MAX_STREAMS, EDDIE_PLAN_REVIEW=off'
+    'Environment: EDDIE_PORT, EDDIE_STATE_DIR, EDDIE_IDLE_MS, EDDIE_MAX_STREAMS, EDDIE_PLAN_REVIEW=off,',
+    '             EDDIE_TRUSTED_HOSTS (external hostnames allowed to answer; also ~/.eddie/trusted-hosts, one per line)'
   ].join('\n');
 }
 
