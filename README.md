@@ -107,6 +107,15 @@ flowchart TD
 The canvas reloads by itself when the agent saves the file. There's no need to
 call `open` again.
 
+## Plan mode review
+
+With the plugin installed there is nothing to call: when the agent in Claude
+Code plan mode finishes a plan, it opens in the canvas instead of the terminal
+"approve?" prompt. **Ship it** lets the agent leave plan mode and build; notes
+sent with **Send** go back to the agent, which revises the plan and shows it
+again in the same tab. Close the canvas and the question falls back to the
+terminal. Turn it off with `EDDIE_PLAN_REVIEW=off`.
+
 ## Protocol, briefly
 
 `await` returns JSON with items of five kinds: `chat` (a message),
@@ -128,6 +137,11 @@ replacement, `before → after`), `verdict` (`approve` / `request-changes`) and
   ]
 }
 ```
+
+A note or chat message with a pasted, dropped or attached picture carries
+`images`: absolute paths to the files, for the agent to read. A page can send
+any other file the same way: `files` (data URLs, bare or `{ name, data }`, up
+to 10 MB each) arrive as absolute paths in `files`.
 
 Every `chat`, `annotation` and `edit` item is a task the agent closes with
 `eddie await <file> --resolve "fb-1:done:replaced Q3 with Q4"`, using the
@@ -163,7 +177,9 @@ already there. Current state: `curl 127.0.0.1:4519/health`.
 ## Security
 
 The server listens on `127.0.0.1` only and rejects requests with a mismatched
-`Host`/`Origin` header (DNS-rebinding guard). The artifact renders in a
+`Host`/`Origin` header (DNS-rebinding guard). To answer through a tunnel from
+a phone, list the tunnel hostname in `EDDIE_TRUSTED_HOSTS` or
+`~/.eddie/trusted-hosts` (one per line, empty by default). The artifact renders in a
 sandboxed iframe without `allow-same-origin`: scripts inside it can't reach the
 canvas around it. Sibling files are served only from the artifact's own
 folder. Mermaid loads from a pinned CDN version and falls back to source text
