@@ -20,7 +20,7 @@
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const { spawn, spawnSync } = require('child_process');
+const { spawn } = require('child_process');
 
 const {
   askOptionsProblem,
@@ -145,12 +145,30 @@ function sleep(ms) {
 // Start (or reuse) the detached canvas server and return its port. A version
 // mismatch after an Eddie update restarts the server so browser and CLI never
 // disagree about the protocol.
-async function ensureServer({ stateDir, port }) {
+//
+// <stateDir>/managed means a login service (launchd, systemd) runs the server:
+// then the CLI never starts its own. From an agent sandbox that copy could not
+// open a browser, and it would grab the port before the service got back.
+async function ensureServer({ stateDir, port, managedWaitMs = 75000 }) {
   const health = await healthCheck(port);
   if (health && health.version === VERSION) return port;
   if (health) {
     await request(port, 'POST', '/shutdown').catch(() => {});
     for (let i = 0; i < 20 && (await healthCheck(port)); i++) await sleep(100);
+  }
+  const marker = path.join(stateDir, 'managed');
+  if (fs.existsSync(marker)) {
+    let seen = null;
+    for (const until = Date.now() + managedWaitMs; Date.now() < until; await sleep(500)) {
+      seen = await healthCheck(port);
+      if (seen && seen.version === VERSION) return port;
+      if (seen) await request(port, 'POST', '/shutdown').catch(() => {});
+    }
+    throw new Error(
+      `eddie server is run by a service (${marker}), but no server ${VERSION} came up on port ${port} within ` +
+      `${Math.round(managedWaitMs / 1000)}s${seen ? ` (found ${seen.version})` : ''}. Restart the service that runs ` +
+      '`eddie.js server`, or delete the marker file to let the CLI start its own server.'
+    );
   }
   fs.mkdirSync(stateDir, { recursive: true });
   const logFd = fs.openSync(path.join(stateDir, 'server.log'), 'a');
@@ -168,66 +186,6 @@ async function ensureServer({ stateDir, port }) {
   throw new Error(`eddie server did not become healthy on port ${port}; check ${path.join(stateDir, 'server.log')}`);
 }
 
-// macOS-only: Chrome's Blink parses a heavy sandboxed iframe (data-URI
-// fonts/images, dozens of charts) far faster than Safari's WebKit, which can
-// stall many seconds on the same artifact or wedge the iframe permanently
-// blank — see the readiness-watchdog comments in lib/ui.js and fix commits
-// b6825ca/be8653c/cb878c9, three rounds of patching the *symptom* on the
-// canvas side. Routing around WebKit for the initial launch fixes the cause
-// instead: skip it whenever Chrome is actually installed, otherwise fall
-// through to the system default untouched.
-const CHROME_APP_PATH = '/Applications/Google Chrome.app';
-
-function openBrowser(url) {
-  const platform = process.platform;
-  if (platform === 'darwin' && fs.existsSync(CHROME_APP_PATH)) {
-    try {
-      spawn('open', ['-a', 'Google Chrome', url], { detached: true, stdio: 'ignore' }).unref();
-      return true;
-    } catch {
-      // fall through to the system default below
-    }
-  }
-  const [cmd, args] =
-    platform === 'darwin' ? ['open', [url]]
-      : platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
-        : ['xdg-open', [url]];
-  try {
-    spawn(cmd, args, { detached: true, stdio: 'ignore' }).unref();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// The server thinks a tab shows this page: bring it to the front instead of
-// launching a duplicate. True = fronted (or no way to check off macOS+Chrome:
-// trust the server); false = Chrome has no such tab, no Automation permission,
-// or it hung — the caller launches a fresh tab, so nobody is left staring at nothing.
-function focusTab(url) {
-  if (process.platform !== 'darwin' || !fs.existsSync(CHROME_APP_PATH)) return true;
-  const script = `if application "Google Chrome" is running then
-  tell application "Google Chrome"
-    repeat with w in windows
-      set i to 0
-      repeat with t in tabs of w
-        set i to i + 1
-        if URL of t starts with "${url}" then
-          set active tab index of w to i
-          set minimized of w to false
-          set index of w to 1
-          activate
-          return "found"
-        end if
-      end repeat
-    end repeat
-  end tell
-end if
-return "missing"`;
-  const res = spawnSync('osascript', ['-e', script], { encoding: 'utf8', timeout: 3000 });
-  return res.status === 0 && res.stdout.trim() === 'found';
-}
-
 function output(payload) {
   process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
 }
@@ -241,7 +199,7 @@ async function cmdStatus({ stateDir, port }) {
   return { server: `http://${DEFAULT_HOST}:${port}`, version: health.version, sessions: sessions.body.sessions };
 }
 
-async function cmdOpen(file, args, { stateDir, port }, browser = { launch: openBrowser, focus: focusTab }) {
+async function cmdOpen(file, args, { stateDir, port }) {
   if (!file) throw new Error('open requires a file path');
   if (!fs.existsSync(path.resolve(file))) throw new Error(`artifact not found: ${file}`);
   await ensureServer({ stateDir, port });
@@ -252,15 +210,20 @@ async function cmdOpen(file, args, { stateDir, port }, browser = { launch: openB
   if (res.statusCode === 409) return res.body;
   if (res.statusCode !== 200) throw new Error(res.body.error || `open failed (HTTP ${res.statusCode})`);
   const url = `http://${DEFAULT_HOST}:${port}${res.body.url}`;
-  const noOpen = args.includes('--no-open');
-  // --reopen keeps launching: the old tab still wears the "handed off" overlay.
-  const reuse = !noOpen && res.body.liveTab && !args.includes('--new-tab') && !args.includes('--reopen')
-    && browser.focus(url);
-  const launched = noOpen || reuse ? false : browser.launch(url);
+  // The server launches the browser, not this process: an agent sandbox may
+  // refuse to start apps. "opened" comes back only once a tab connected.
+  let shown = { browser: 'not opened' };
+  if (!args.includes('--no-open')) {
+    // --reopen keeps launching: the old tab still wears the "handed off" overlay.
+    const newTab = args.includes('--new-tab') || args.includes('--reopen');
+    const res2 = await request(port, 'POST', '/api/show', { key: res.body.key, newTab });
+    shown = res2.statusCode === 200 ? res2.body : { browser: 'not opened', reason: res2.body.error || `HTTP ${res2.statusCode}` };
+  }
   return {
     status: 'open',
     url,
-    browser: reuse ? 'already open' : launched ? 'opened' : 'not opened',
+    browser: shown.browser,
+    ...(shown.reason ? { browserError: shown.reason } : {}),
     ...(res.body.note ? { note: res.body.note } : {}),
     next_step:
       'Run `eddie await <file>` and leave it running; it returns when the human sends feedback, a verdict, or ends the session.'

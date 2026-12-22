@@ -1017,40 +1017,180 @@ async function main() {
     assert.strictEqual(resolveRatingsFile({ EDDIE_RATINGS: '/x/r.jsonl' }), path.resolve('/x/r.jsonl'));
   })) passed++; else failed++;
 
-  // Handoff criterion: `open` twice on one page with its tab connected launches
-  // the browser once; the second open fronts the existing tab instead.
-  if (await test('CLI open launches the browser once while the tab is live; --new-tab, --reopen, a failed focus and a dead tab launch again', async () => {
+  // 22.12: from an agent sandbox `open -a` failed, the CLI never read the exit
+  // code and printed "opened" — nobody saw a tab. Now the server (a service,
+  // outside the sandbox) shows the page, and "opened" means a tab connected.
+  // Sanity rule S-TAB-1: `browser: "opened"` only with a tab connected to the page.
+  if (await test('open: the server shows the page; "opened" only when a tab connects, a live tab is fronted, failures say why', async () => {
     const { cmdOpen } = require('../eddie');
-    const cliStore = createSessionStore({ stateDir: path.join(tmp, 'cli-state') });
-    const real = createPlanCanvasServer({ store: cliStore, version: require('../package.json').version, idleTimeoutMs: 0 });
-    const ctx = { stateDir: path.join(tmp, 'cli-state'), port: (await real.listen(0)).port };
+    const stateDir = path.join(tmp, 'cli-state');
     const launched = [];
     const focused = [];
-    const browser = { launch: url => launched.push(url) > 0, focus: url => focused.push(url) > 0 };
+    const tabs = [];
+    let mode = 'connect'; // connect | silent | fail
+    let focusOk = true;
+    let real;
+    const browser = {
+      launch: async url => {
+        launched.push(url);
+        if (mode === 'fail') return { ok: false, error: 'LSOpenURLsWithRole() failed: procNotFound (-600)' };
+        if (mode === 'connect') setTimeout(() => tabs.push(openSse(real.server.address().port, url.split('/').pop())), 50);
+        return { ok: true };
+      },
+      focus: async url => focused.push(url) > 0 && focusOk
+    };
+    real = createPlanCanvasServer({
+      store: createSessionStore({ stateDir }), version: require('../package.json').version,
+      idleTimeoutMs: 0, browser, tabWaitMs: 500
+    });
+    const ctx = { stateDir, port: (await real.listen(0)).port };
+    const liveTab = async key => jsonBody(await request(ctx.port, 'GET', '/api/sessions')).sessions.find(x => x.key === key).liveTab;
+    const checkOpened = async result => { // S-TAB-1
+      if (result.browser === 'opened') assert.ok(await liveTab(result.url.split('/').pop()), '"opened" printed without a connected tab');
+      return result;
+    };
     try {
-      const first = await cmdOpen(artifact, [], ctx, browser);
+      const first = await checkOpened(await cmdOpen(artifact, [], ctx));
       assert.strictEqual(first.browser, 'opened');
-      const sse = openSse(ctx.port, first.url.split('/').pop());
-      await sse.ready;
-      const second = await cmdOpen(artifact, [], ctx, browser);
-      assert.strictEqual(launched.length, 1, 'second open must not launch a new tab');
+      assert.deepStrictEqual(launched, [first.url]);
+      assert.ok(first.url.startsWith(`http://127.0.0.1:${ctx.port}/canvas/`));
+      const second = await cmdOpen(artifact, [], ctx);
       assert.strictEqual(second.browser, 'already open');
+      assert.strictEqual(launched.length, 1, 'a live tab is fronted, not duplicated');
       assert.deepStrictEqual(focused, [first.url]);
-      await cmdOpen(artifact, ['--new-tab'], ctx, browser);
+      assert.strictEqual((await checkOpened(await cmdOpen(artifact, ['--new-tab'], ctx))).browser, 'opened');
       assert.strictEqual(launched.length, 2, '--new-tab forces a launch');
-      await cmdOpen(artifact, ['--reopen'], ctx, browser);
+      assert.strictEqual((await checkOpened(await cmdOpen(artifact, ['--reopen'], ctx))).browser, 'opened');
       assert.strictEqual(launched.length, 3, '--reopen keeps launching');
-      const missed = await cmdOpen(artifact, [], ctx, { ...browser, focus: () => false });
-      assert.strictEqual(missed.browser, 'opened', 'browser could not front the tab → launch, never silence');
+      focusOk = false;
+      assert.strictEqual((await checkOpened(await cmdOpen(artifact, [], ctx))).browser, 'opened', 'could not front the tab → launch');
       assert.strictEqual(launched.length, 4);
-      assert.strictEqual((await cmdOpen(artifact, ['--no-open'], ctx, browser)).browser, 'not opened');
-      sse.close();
+      const quiet = await cmdOpen(artifact, ['--no-open'], ctx);
+      assert.strictEqual(quiet.browser, 'not opened');
+      assert.strictEqual(launched.length, 4, '--no-open launches nothing');
+      tabs.forEach(t => t.close());
       await waitFor(() => !real.hasLiveTab(first.url.split('/').pop()));
-      await cmdOpen(artifact, [], ctx, browser);
-      assert.strictEqual(launched.length, 5, 'tab gone → launch as before');
+      mode = 'silent';
+      const startedAt = Date.now();
+      const silent = await cmdOpen(artifact, [], ctx);
+      assert.strictEqual(silent.browser, 'not opened', 'launch "succeeded" but no tab came: never "opened"');
+      assert.match(silent.browserError, /no tab/);
+      assert.ok(Date.now() - startedAt >= 450, 'waited for the tab before giving up');
+      mode = 'fail';
+      const failed = await cmdOpen(artifact, [], ctx);
+      assert.strictEqual(failed.browser, 'not opened');
+      assert.match(failed.browserError, /procNotFound/);
+      assert.strictEqual(launched.length, 6);
     } finally {
+      tabs.forEach(t => t.close());
       await real.close();
     }
+  })) passed++; else failed++;
+
+  if (await test('show builds the address itself: a foreign url in the body is ignored, an unknown page opens nothing', async () => {
+    const launched = [];
+    const showStore = createSessionStore({ stateDir: path.join(tmp, 'show-state') });
+    const srv = createPlanCanvasServer({
+      store: showStore, idleTimeoutMs: 0, tabWaitMs: 50,
+      browser: { launch: async url => launched.push(url) && { ok: true }, focus: async () => false }
+    });
+    const p = (await srv.listen(0)).port;
+    try {
+      const key = jsonBody(await request(p, 'POST', '/api/sessions', { body: { file: artifact } })).key;
+      const res = await request(p, 'POST', '/api/show', { body: { key, url: 'https://evil.example/' } });
+      assert.strictEqual(res.statusCode, 200);
+      assert.deepStrictEqual(launched, [`http://127.0.0.1:${p}/canvas/${key}`]);
+      assert.strictEqual((await request(p, 'POST', '/api/show', { body: { key: '000000000000' } })).statusCode, 404);
+      assert.strictEqual((await request(p, 'POST', '/api/show', { body: { url: 'https://evil.example/' } })).statusCode, 404);
+      assert.strictEqual(launched.length, 1);
+    } finally {
+      await srv.close();
+    }
+  })) passed++; else failed++;
+
+  if (await test('show: a fresh tab in a hidden window (ping only) counts as opened; an old parked tab never passes for a new one', async () => {
+    let onLaunch = () => {};
+    const pingStore = createSessionStore({ stateDir: path.join(tmp, 'ping-state') });
+    const srv = createPlanCanvasServer({
+      store: pingStore, idleTimeoutMs: 0, tabWaitMs: 400,
+      browser: { launch: async () => { setTimeout(onLaunch, 50); return { ok: true }; }, focus: async () => false }
+    });
+    const p = (await srv.listen(0)).port;
+    try {
+      const key = jsonBody(await request(p, 'POST', '/api/sessions', { body: { file: artifact } })).key;
+      const ping = () => request(p, 'GET', `/health?tab=${key}`);
+      onLaunch = ping; // the new tab parked at once and pinged
+      assert.strictEqual(jsonBody(await request(p, 'POST', '/api/show', { body: { key } })).browser, 'opened');
+      // now an old parked tab is live; a launch whose tab never shows up must not borrow its pings
+      onLaunch = ping;
+      const res = jsonBody(await request(p, 'POST', '/api/show', { body: { key, newTab: true } }));
+      assert.strictEqual(res.browser, 'not opened');
+      assert.match(res.reason, /no tab/);
+    } finally {
+      await srv.close();
+    }
+  })) passed++; else failed++;
+
+  if (await test('show: a launcher that never returns (xdg-open holding the browser) still answers within the tab wait', async () => {
+    const hangStore = createSessionStore({ stateDir: path.join(tmp, 'hang-state') });
+    const srv = createPlanCanvasServer({
+      store: hangStore, idleTimeoutMs: 0, tabWaitMs: 400,
+      browser: { launch: () => new Promise(() => {}), focus: async () => false }
+    });
+    const p = (await srv.listen(0)).port;
+    try {
+      const key = jsonBody(await request(p, 'POST', '/api/sessions', { body: { file: artifact } })).key;
+      const startedAt = Date.now();
+      const res = jsonBody(await request(p, 'POST', '/api/show', { body: { key } }));
+      assert.strictEqual(res.browser, 'not opened');
+      assert.ok(Date.now() - startedAt < 2000, 'bounded by tabWaitMs');
+    } finally {
+      await srv.close();
+    }
+  })) passed++; else failed++;
+
+  // The trap: a version bump made the CLI shut the server down and start its
+  // own — from a sandbox that copy can't open a browser, and it holds the port
+  // before the service gets back. With <stateDir>/managed the CLI waits instead.
+  if (await test('managed server: the CLI never starts its own, it waits for the service to come back', async () => {
+    const { ensureServer, healthCheck } = require('../eddie');
+    const VERSION = require('../package.json').version;
+    const stateDir = path.join(tmp, 'managed-state');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'managed'), '');
+    const probe = http.createServer();
+    await new Promise(r => probe.listen(0, '127.0.0.1', r));
+    const freePort = probe.address().port;
+    await new Promise(r => probe.close(r));
+    const service = version => {
+      const srv = createPlanCanvasServer({
+        store: createSessionStore({ stateDir: path.join(tmp, `svc-${version}`) }), version, idleTimeoutMs: 0,
+        onIdleShutdown: () => srv.close().then(() => setTimeout(() => { current = service(VERSION); current.listen(freePort); }, 300))
+      });
+      return srv;
+    };
+    let current = null;
+
+    // 1) nothing on the port: the service comes up later, the CLI waits for it
+    const waiting = ensureServer({ stateDir, port: freePort, managedWaitMs: 5000 });
+    await new Promise(r => setTimeout(r, 300));
+    current = service(VERSION);
+    await current.listen(freePort);
+    assert.strictEqual(await waiting, freePort);
+    await current.close();
+    assert.strictEqual(await healthCheck(freePort), null, 'no CLI-started server left on the port');
+
+    // 2) an old-version service: the CLI asks it to stop, the service restarts with the new version
+    current = service('0.0.1');
+    await current.listen(freePort);
+    assert.strictEqual(await ensureServer({ stateDir, port: freePort, managedWaitMs: 5000 }), freePort);
+    assert.strictEqual((await healthCheck(freePort)).version, VERSION);
+    await current.close();
+
+    // 3) the service never comes: a clear error, and still nobody on the port
+    await assert.rejects(ensureServer({ stateDir, port: freePort, managedWaitMs: 600 }), /managed/);
+    await new Promise(r => setTimeout(r, 300));
+    assert.strictEqual(await healthCheck(freePort), null);
   })) passed++; else failed++;
 
   fs.rmSync(tmp, { recursive: true, force: true });

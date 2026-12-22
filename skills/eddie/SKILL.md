@@ -60,6 +60,10 @@ Re-running `open` on a page that a browser tab already shows does not launch a
 duplicate: it reports `"browser": "already open"` and, on macOS with Chrome,
 brings that tab to the front. Pass `--new-tab` to launch one anyway.
 
+`"browser": "opened"` means a tab for the page really connected. `"not opened"`
+(with `browserError`) means no tab appeared: tell the human plainly that the tab
+did not open and give them the `url` — never say you opened it.
+
 `await` prints JSON when the human acts:
 
 ```json

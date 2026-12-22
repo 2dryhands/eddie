@@ -159,6 +159,13 @@ eddie end <file>            end the review as the agent
 eddie stop                  shut the server down
 ```
 
+`open` prints `"browser": "opened"` only once a tab for the page has connected
+(`"already open"` when an existing tab was brought to the front). Otherwise it
+prints `"not opened"` and the reason in `browserError`. The server launches the
+browser, not the CLI: run the server as a login service (launchd, systemd) and
+agents in a sandbox can still open tabs. Then create `~/.eddie/managed` so the
+CLI never starts a server of its own, even after an update.
+
 Environment: `EDDIE_PORT` (default 4519), `EDDIE_STATE_DIR` (default
 `~/.eddie`), `EDDIE_IDLE_MS`, `EDDIE_MAX_STREAMS`, `EDDIE_RATINGS`.
 
