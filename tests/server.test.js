@@ -279,9 +279,9 @@ async function main() {
     assert.ok(res.body.includes('<h1 id="plan-demo">'));
     assert.ok(res.body.includes('<table>'));
     assert.ok(res.body.includes('<script src="/sdk.js">'));
-    // csp:false path still ships the clickjacking guard, just without the
-    // rest of the CSP (the artifact's own inline scripts need to run).
-    assert.strictEqual(res.headers['content-security-policy'], "frame-ancestors 'self'");
+    // The artifact's own inline scripts run; the header adds the clickjacking
+    // guard and the iframe's sandbox (F16: a copy in its own tab stays sandboxed).
+    assert.strictEqual(res.headers['content-security-policy'], "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'");
     // No diagram in this plan → no Mermaid loader shipped.
     assert.ok(!res.body.includes('mermaid.run'));
   })) passed++; else failed++;
@@ -295,8 +295,8 @@ async function main() {
     const artifactRes = await request(port, 'GET', `/artifact/${key}/`);
     assert.strictEqual(
       artifactRes.headers['content-security-policy'],
-      "frame-ancestors 'self'",
-      '/artifact/:key/ (csp:false path) must still send frame-ancestors only'
+      "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'",
+      '/artifact/:key/ must send frame-ancestors and the sandbox'
     );
     const listRes = await request(port, 'GET', '/');
     assert.ok(
