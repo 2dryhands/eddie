@@ -348,9 +348,11 @@ async function cmdAwait(file, args, { stateDir, port }) {
   process.stderr.write('[eddie] waiting for human feedback... leave this running (re-run if interrupted; queued feedback is never lost)\n');
   const result = await awaitRequest(port, path.resolve(file), timeoutMs);
   if (result.status === 'feedback') {
-    result.next_step = result.sessionEnded
-      ? 'The user sent this feedback and ended the session. Address it and report in chat; do not reopen the canvas uninvited.'
-      : 'Address the feedback, then run `eddie await <file> --reply "<what you changed>"` to answer in the canvas and keep listening.';
+    result.next_step = !result.sessionEnded
+      ? 'Address the feedback, then run `eddie await <file> --reply "<what you changed>"` to answer in the canvas and keep listening.'
+      : result.endedBy === 'user'
+        ? 'The user sent this feedback and ended the session. Address it and report in chat; do not reopen the canvas uninvited.'
+        : 'The session was ended by the agent; address these unread notes and report in chat.';
   } else if (result.status === 'ended') {
     result.next_step =
       result.endedBy === 'user'

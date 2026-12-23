@@ -149,13 +149,18 @@ function runTests() {
 
   console.log('\nFeedback queue / deliver-and-drain:');
 
-  if (test('queueFeedback filters bad items and mirrors chat', () => {
+  if (test('queueFeedback rejects a batch with a bad item, else queues and mirrors chat', () => {
     const fx = makeFixture();
     fixtures.push(fx);
     const { session } = fx.store.open(fx.artifact);
+    const bad = fx.store.queueFeedback(session.key, [
+      { kind: 'chat', text: 'hello agent' },
+      { kind: 'bogus' }
+    ]);
+    assert.deepStrictEqual(bad.rejected, [{ index: 1, reason: 'unknown kind' }]);
+    assert.strictEqual(fx.store.get(session.key).pendingFeedback.length, 0);
     const result = fx.store.queueFeedback(session.key, [
       { kind: 'chat', text: 'hello agent' },
-      { kind: 'bogus' },
       { kind: 'verdict', verdict: 'approve' }
     ]);
     assert.strictEqual(result.accepted.length, 2);

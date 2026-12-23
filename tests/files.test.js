@@ -95,10 +95,10 @@ async function main() {
     await test('3: files reach the agent as absolute paths; crafted and unknown names are dropped', async () => {
       const r = await feedback([
         { kind: 'chat', text: '', files: [pdfName, xlsxName, '../sessions.json', 'ffffffffffffffff.pdf', 42] },
-        { kind: 'annotation', text: 'see the sheet', anchor: { selector: '#target' }, files: [xlsxName] },
-        { kind: 'chat', text: '', files: ['nope.pdf'] }
+        { kind: 'annotation', text: 'see the sheet', anchor: { selector: '#target' }, files: [xlsxName] }
       ]);
       assert.strictEqual(r.accepted, 2);
+      assert.deepStrictEqual((await feedback([{ kind: 'chat', text: '', files: ['nope.pdf'] }])).rejected.map(x => x.index), [0]);
       const { items } = store.takeFeedback(key);
       assert.deepStrictEqual(items[0].files, [path.join(filesDir, pdfName), path.join(filesDir, xlsxName)]);
       assert.deepStrictEqual(items[1].files, [path.join(filesDir, xlsxName)]);

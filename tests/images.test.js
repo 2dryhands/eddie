@@ -87,14 +87,14 @@ async function main() {
       assert.deepStrictEqual(fs.readFileSync(items[0].images[0]), PNG);
     });
 
-    await test('4: a picture alone is a note / a message; empty without one is not', async () => {
+    await test('4: a picture alone is a note / a message; empty without one is rejected', async () => {
       const r = await feedback([
         { kind: 'annotation', text: '', anchor: { selector: '#target' }, images: [name] },
-        { kind: 'chat', text: '', images: [name] },
-        { kind: 'chat', text: '' },
-        { kind: 'chat', text: '', images: ['nope.png'] }
+        { kind: 'chat', text: '', images: [name] }
       ]);
       assert.strictEqual(r.accepted, 2);
+      const bad = await feedback([{ kind: 'chat', text: '' }, { kind: 'chat', text: '', images: ['nope.png'] }]);
+      assert.deepStrictEqual(bad.rejected.map(x => x.index), [0, 1]);
       const { items } = store.takeFeedback(key);
       assert.deepStrictEqual(items.map(i => [i.kind, i.images.length]), [['annotation', 1], ['chat', 1]]);
       assert.match(store.get(key).chat.slice(-1)[0].text, /🖼/, 'the chat line does not mark the picture');

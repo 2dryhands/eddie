@@ -106,7 +106,7 @@ async function main() {
       assert.match(line.text, /Table/);
     });
 
-    await test('4: a second answer, an unknown question, a bad index are dropped', async () => {
+    await test('4: a second answer, an unknown question, a bad index are rejected', async () => {
       const ask = lastAsk();
       const r = await feedback([
         { kind: 'answer', askId: ask.askId, index: 0 },
@@ -114,7 +114,8 @@ async function main() {
         { kind: 'answer', askId: ask.askId, index: 7 },
         { kind: 'answer', askId: ask.askId, index: '1' }
       ]);
-      assert.strictEqual(r.accepted, 0);
+      assert.strictEqual(r.error, 'rejected');
+      assert.deepStrictEqual(r.rejected.map(x => x.index), [0, 1, 2, 3]);
       assert.strictEqual(store.takeFeedback(key).status, 'waiting');
       assert.strictEqual(lastAsk().answered, 1, 'a second answer overwrote the first');
     });
