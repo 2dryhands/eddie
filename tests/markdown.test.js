@@ -176,7 +176,7 @@ function runTests() {
   if (test('switching back to bullets after a numbered run starts a third list', () => {
     assert.strictEqual(
       renderMarkdown('1. one\n- bullet\n2. two'),
-      '<ol>\n<li>one</li>\n</ol>\n<ul>\n<li>bullet</li>\n</ul>\n<ol>\n<li>two</li>\n</ol>'
+      '<ol>\n<li>one</li>\n</ol>\n<ul>\n<li>bullet</li>\n</ul>\n<ol start="2">\n<li>two</li>\n</ol>'
     );
   })) passed++; else failed++;
 
@@ -433,6 +433,82 @@ function runTests() {
     const html = renderMarkdown('```mermaid\nA</pre><img src=x onerror=1>\n```');
     assert.ok(!html.includes('</pre><img'));
     assert.ok(html.includes('&lt;/pre&gt;&lt;img'));
+  })) passed++; else failed++;
+
+  console.log('\nSweep 2026-12-23 (F38 F39 F41 F42):');
+
+  if (test('F38: loose list with blank lines stays one <ol>', () => {
+    const out = renderMarkdown('1. a\n\n2. b');
+    assert.strictEqual(out, '<ol>\n<li>a</li>\n<li>b</li>\n</ol>');
+  })) passed++; else failed++;
+
+  if (test('F38: indented continuation line stays inside the item', () => {
+    const out = renderMarkdown('1. a\n   more\n2. b');
+    assert.strictEqual((out.match(/<ol/g) || []).length, 1, out);
+    assert.ok(/<li>a\nmore<\/li>/.test(out), out);
+  })) passed++; else failed++;
+
+  if (test('F38: ordered list keeps its first number via start', () => {
+    assert.ok(renderMarkdown('3. c\n4. d').startsWith('<ol start="3">'));
+  })) passed++; else failed++;
+
+  if (test('F38: blank line before a paragraph still ends the list', () => {
+    assert.strictEqual(renderMarkdown('- a\n\ntext'), '<ul>\n<li>a</li>\n</ul>\n<p>text</p>');
+  })) passed++; else failed++;
+
+  if (test('F39: indented fence inside a list item becomes <pre> in that <li>', () => {
+    const out = renderMarkdown('1. a\n   ```\n   - x\n   ```\n2. b');
+    assert.ok(out.includes('<pre><code>- x</code></pre>'), out);
+    assert.ok(!out.includes('<li>x</li>'), out);
+    assert.ok(!out.includes('<p>```'), out);
+    assert.ok(out.includes('<li>a\n<pre>'), out);
+    assert.strictEqual((out.match(/<ol/g) || []).length, 1, out);
+  })) passed++; else failed++;
+
+  if (test('F39: indented fence keeps language and escapes body', () => {
+    const out = renderMarkdown('- run:\n  ```bash\n  echo <b>\n  ```');
+    assert.ok(out.includes('<pre><code class="language-bash">echo &lt;b&gt;</code></pre>'), out);
+  })) passed++; else failed++;
+
+  if (test('F41: slugify keeps Cyrillic letters', () => {
+    assert.strictEqual(slugify('Риски проекта'), 'риски-проекта');
+  })) passed++; else failed++;
+
+  if (test('F41: Cyrillic heading gets an id', () => {
+    assert.ok(renderMarkdown('## Риски').includes('<h2 id="риски">'));
+  })) passed++; else failed++;
+
+  if (test('F41: empty slug writes no id attribute', () => {
+    assert.ok(!renderMarkdown('## ***').includes('id=""'));
+  })) passed++; else failed++;
+
+  if (test('F42: parentheses inside a link URL are kept', () => {
+    assert.strictEqual(
+      renderMarkdown('[w](https://e.org/A_(b))'),
+      '<p><a href="https://e.org/A_(b)" target="_blank" rel="noopener">w</a></p>'
+    );
+  })) passed++; else failed++;
+
+  if (test('F42: link title does not leak into href', () => {
+    const out = renderMarkdown('[a](https://x.com "t")');
+    assert.ok(out.includes('href="https://x.com"'), out);
+    assert.ok(!out.includes('&quot;t&quot;"'), out);
+  })) passed++; else failed++;
+
+  if (test('F42: image URL with parentheses is kept', () => {
+    assert.strictEqual(renderMarkdown('![i](https://e.org/A_(b).png)'),
+      '<p><img src="https://e.org/A_(b).png" alt="i"></p>');
+  })) passed++; else failed++;
+
+  if (test('F42: javascript: link with balanced parens is still dropped whole', () => {
+    const out = renderMarkdown('[x](javascript:alert(1))');
+    assert.strictEqual(out, '<p>x</p>');
+  })) passed++; else failed++;
+
+  if (test('F42: parens cannot smuggle a quote out of href', () => {
+    const out = renderMarkdown('[x](https://e.org/(a"onmouseover="alert(1)))');
+    assert.ok(!/href="[^"]*"onmouseover/.test(out), out);
+    assert.ok(!out.includes('"onmouseover="'), out);
   })) passed++; else failed++;
 
   // Summary
