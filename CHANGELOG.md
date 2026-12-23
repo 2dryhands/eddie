@@ -19,6 +19,10 @@ while the major version is 0, any minor release may change behaviour.
 - `eddie open` asks the server to show the page instead of launching the browser itself, so an agent running in a sandbox that may not start apps still gets a tab opened (when the server runs outside it, e.g. as a login service). `"browser": "opened"` now means a tab for the page actually connected within 15 s; otherwise `"not opened"` with the reason in `browserError`. The server only ever opens its own canvas address.
 - A server run by a login service: create `~/.eddie/managed` and the CLI never starts a server of its own — on a version mismatch it asks the running one to stop and waits up to 75 s for the service to bring the new version up.
 
+### Fixed
+- A link from the page to a sibling folder (`demo/`) opens that folder's `index.html` instead of killing the server; a malformed request URL gets 400 instead of killing it.
+- Shutdown always finishes: a socket busy at the moment of closing no longer keeps a "closed" server alive behind a reconnecting tab.
+
 ## [0.1.15] - 2026-11-18
 
 ### Added

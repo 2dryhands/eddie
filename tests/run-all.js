@@ -6,12 +6,15 @@ const path = require('path');
 const HEAVY = ['e2e.test.js', 'socket-budget.test.js', 'drafts.test.js', 'closed-page.test.js', 'live-feed.test.js', 'mobile.test.js', 'site.test.js', 'plan-hook.test.js', 'images.test.js', 'files.test.js', 'ask.test.js'];
 const quick = process.argv.includes('--quick');
 const files = ['i18n.test.js', 'plugin.test.js', 'sessions.test.js', 'markdown.test.js', 'server.test.js', 'trusted-hosts.test.js', ...(quick ? [] : HEAVY)];
+// A hung file must fail loudly, not hang the gate: closed-page.test.js once sat here for 9 minutes.
+const FILE_TIMEOUT_MS = 300000;
 let failed = false;
 for (const file of files) {
   console.log(`\n== ${file} ==`);
-  const res = spawnSync(process.execPath, [path.join(__dirname, file)], { encoding: 'utf8' });
+  const res = spawnSync(process.execPath, [path.join(__dirname, file)], { encoding: 'utf8', timeout: FILE_TIMEOUT_MS });
   process.stdout.write(res.stdout || '');
   process.stderr.write(res.stderr || '');
+  if (res.error || res.signal) console.log(`  ✗ ${file} killed: ${res.signal || res.error.code} (limit ${FILE_TIMEOUT_MS / 1000}s per file)`);
   if (res.status !== 0 || /✗/.test(res.stdout)) failed = true;
 }
 process.exit(failed ? 1 : 0);

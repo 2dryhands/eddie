@@ -1002,6 +1002,60 @@ async function main() {
     assert.ok(warnings[1].includes('fb-2:maybe:nope'));
   })) passed++; else failed++;
 
+  if (await test('a link to a sibling folder serves its index.html (or 404) and never kills the server', async () => {
+    const site = path.join(tmp, 'site');
+    fs.mkdirSync(path.join(site, 'demo'), { recursive: true });
+    fs.mkdirSync(path.join(site, 'empty'));
+    fs.writeFileSync(path.join(site, 'index.html'), '<html><body><a href="demo/">demo</a></body></html>');
+    fs.writeFileSync(path.join(site, 'demo', 'index.html'), '<html><body>demo page</body></html>');
+    const key = jsonBody(await request(port, 'POST', '/api/sessions', { body: { file: path.join(site, 'index.html') } })).key;
+    const demo = await request(port, 'GET', `/artifact/${key}/demo/`);
+    assert.strictEqual(demo.statusCode, 200);
+    assert.ok(demo.body.includes('demo page'));
+    assert.strictEqual((await request(port, 'GET', `/artifact/${key}/empty/`)).statusCode, 404);
+    assert.strictEqual((await request(port, 'GET', '/health')).statusCode, 200);
+  })) passed++; else failed++;
+
+  if (await test('a malformed request URL gets 400 and the server lives', async () => {
+    const reply = await new Promise((resolve, reject) => {
+      const sock = require('net').connect(port, '127.0.0.1', () =>
+        sock.write(`GET http://[ HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`));
+      let got = '';
+      sock.on('data', d => { got += d; });
+      sock.on('close', () => resolve(got));
+      sock.on('error', reject);
+    });
+    assert.match(reply, /^HTTP\/1\.1 400/);
+    assert.strictEqual((await request(port, 'GET', '/health')).statusCode, 200);
+  })) passed++; else failed++;
+
+  if (await test('close() finishes though a busy socket outlives it; a closed server opens no new live feed', async () => {
+    const pause = ms => new Promise(r => setTimeout(r, ms));
+    const store2 = createSessionStore({ stateDir: path.join(tmp, 'state-close') });
+    const canvas2 = createPlanCanvasServer({ store: store2, version: '9.9.9-test', idleTimeoutMs: 0 });
+    const { port: port2 } = await canvas2.listen(0);
+    const key = store2.open(htmlArtifact).session.key;
+    const sock = require('net').connect(port2, '127.0.0.1');
+    await new Promise(r => sock.once('connect', r));
+    let got = '';
+    sock.on('data', d => { got += d; });
+    sock.on('error', () => {});
+    sock.write(`GET /health HTTP/1.1\r\nHost: 127.0.0.1:${port2}\r\n`); // half a request: busy when close() sweeps
+    await pause(50);
+    let done = false;
+    const closing = canvas2.close().then(() => { done = true; });
+    await pause(50);
+    sock.write('\r\n');
+    await pause(200);
+    if (!sock.destroyed) sock.write(`GET /events/${key} HTTP/1.1\r\nHost: 127.0.0.1:${port2}\r\n\r\n`); // the tab's reconnect
+    await Promise.race([closing, pause(3000)]);
+    const resolved = done;
+    sock.destroy();
+    await closing;
+    assert.ok(!/text\/event-stream/.test(got), 'no live feed on a closed server');
+    assert.ok(resolved, 'close() resolved within 3 s');
+  })) passed++; else failed++;
+
   if (await test('close() settles a held long-poll instead of hanging', async () => {
     await request(port, 'POST', '/api/sessions', { body: { file: artifact, reopen: true } });
     const held = request(port, 'GET', `/api/await?file=${encodeURIComponent(artifact)}`);

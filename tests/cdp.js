@@ -46,6 +46,9 @@ function launchChrome() {
     ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     'about:blank'
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
+  // A test killed from outside (run-all's per-file limit) must not leave its Chrome behind.
+  process.once('SIGTERM', () => process.exit(143));
+  process.once('exit', () => { try { child.kill('SIGKILL'); } catch { /* already gone */ } });
   return new Promise((resolve, reject) => {
     let buf = '';
     const timer = setTimeout(() => reject(new Error('no DevTools endpoint:\n' + buf)), 60000);
