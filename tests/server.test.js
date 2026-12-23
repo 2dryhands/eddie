@@ -360,10 +360,10 @@ async function main() {
     assert.ok(res.body.includes('<h1>Case study</h1>'));
     assert.ok(res.body.includes('<script src="/sdk.js"></script>\n</body>'), 'sdk tag before </body>');
     assert.ok(res.body.includes('pc:alive'), 'early beacon present');
-    assert.ok(/^\s*(<!doctype[^>]*>)?<script>\(\(\)=>\{const ok=n=>/i.test(res.body), 'storage stand-in comes before any script of the page');
+    assert.ok(/^\s*(<!doctype[^>]*>)?<script data-eddie="storage">\(\(\)=>\{const ok=n=>/i.test(res.body), 'storage stand-in comes before any script of the page');
     for (const pre of ['<!-- generated -->\n', '<?xml version="1.0"?>']) {
       const out = require('../lib/server').injectSdk(`${pre}<!DOCTYPE html><html><head><script>x()</script></head><body></body></html>`);
-      assert.ok(out.startsWith(`${pre}<!DOCTYPE html><script>(()=>{const ok=`), `stand-in must stay after the doctype behind ${JSON.stringify(pre)}`);
+      assert.ok(out.startsWith(`${pre}<!DOCTYPE html><script data-eddie="storage">(()=>{const ok=`), `stand-in must stay after the doctype behind ${JSON.stringify(pre)}`);
     }
     const t0 = Date.now(); // a run of comments once backtracked for minutes
     require('../lib/server').injectSdk('<!--a-->\n<html><body>' + '<!--b-->'.repeat(2000) + '</body></html>');
