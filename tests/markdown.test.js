@@ -511,6 +511,12 @@ function runTests() {
     assert.ok(!out.includes('"onmouseover="'), out);
   })) passed++; else failed++;
 
+  if (test('F38 review: a table, quote or rule indented under an item still renders as a block', () => {
+    assert.ok(renderMarkdown('- item\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n- next\n').includes('<table'));
+    assert.ok(renderMarkdown('- a\n  > quote').includes('<blockquote'));
+    assert.ok(renderMarkdown('- a\n  ---').includes('<hr'));
+  })) passed++; else failed++;
+
   // Summary
   console.log('\n=== Test Results ===');
   console.log(`Passed: ${passed}`);
