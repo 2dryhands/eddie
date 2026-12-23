@@ -18,6 +18,10 @@
  *   5  an open note card with text holds the reload; closing it lets it in
  *   6  a rebuild with the same subject keeps the score and the comment
  *   7  the chat box text is back after a tab reload; gone after a send
+ *   8  "hand off" answered 400: queue and box kept, error shown, page open
+ *   9  a note whose only picture failed to upload is not queued empty
+ *  10  a rejected page command (silent, no pill to remove) leaves the queue;
+ *      a rejected visible note stays and is named in the error
  *
  * Run with: node tests/input-loss.test.js
  */
@@ -140,13 +144,13 @@ async function main() {
       drain(); got.length = 0;
     }
     // Answer every POST /feedback with `status` + `body` instead of the server.
-    async function fakeFeedback(status, body) {
+    async function fakeFeedback(status, body, urlPattern = '*/feedback') {
       onPaused = p => cdp.send('Fetch.fulfillRequest', {
         requestId: p.requestId, responseCode: status,
         responseHeaders: [{ name: 'content-type', value: 'application/json' }],
         body: Buffer.from(JSON.stringify(body)).toString('base64')
       }, sessionId).catch(() => {});
-      await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*/feedback' }] }, sessionId);
+      await cdp.send('Fetch.enable', { patterns: [{ urlPattern }] }, sessionId);
     }
     async function realFeedback() { await cdp.send('Fetch.disable', {}, sessionId); onPaused = null; }
 
@@ -249,6 +253,56 @@ async function main() {
       await waitFor(async () => /variant-B/.test(await top("document.getElementById('rateSubject').textContent")), { what: 'subject variant-B' });
       assert.strictEqual(await top("document.querySelectorAll('.rb-score.picked').length"), 0);
       assert.strictEqual(await top("document.getElementById('rateComment').value"), '');
+    });
+
+    await test('8: a hand-off answered 400 keeps the queue and the box, shows why, the page stays open', async () => {
+      await clearAll();
+      await inFrame("(parent.postMessage({ type: 'pc:queue', item: { kind: 'annotation', text: 'handoff note', anchor: { selector: '#target' } } }, '*'), 1)");
+      await typeChat('handoff text');
+      await top('(window.confirm = () => true, 1)');
+      await fakeFeedback(400, { error: 'rejected', rejected: [{ index: 0, reason: 'invalid annotation item' }] });
+      try {
+        await top("(document.getElementById('endBtn').click(), 1)");
+        await sleep(500);
+      } finally { await realFeedback(); }
+      assert.deepStrictEqual(await queueTexts(), ['handoff note']);
+      assert.strictEqual(await chatValue(), 'handoff text');
+      assert.strictEqual(await top("sessionStorage.getItem('eddie:composer:' + location.pathname.split('/').pop()) !== null"), true, 'composer draft dropped');
+      const st = await statusText();
+      assert.ok(/invalid annotation item/.test(st), `status: ${st}`);
+      assert.strictEqual(await top("document.getElementById('send').disabled"), false, 'the page closed itself');
+      assert.notStrictEqual(store.get(key).status, 'ended');
+    });
+
+    await test('9: a note whose only picture failed to upload is not queued empty, the failure is said', async () => {
+      await clearAll();
+      await fakeFeedback(500, { error: 'disk full' }, '*/image');
+      try {
+        await inFrame(`(parent.postMessage({ type: 'pc:queue', item: { kind: 'annotation', text: '', anchor: { selector: '#target' },
+          images: ['data:image/png;base64,iVBORw0KGgo='] } }, '*'), 1)`);
+        await sleep(600);
+      } finally { await realFeedback(); }
+      assert.deepStrictEqual(await queueTexts(), [], 'an empty note sits in the queue');
+      const st = await statusText();
+      assert.ok(/disk full/.test(st), `status: ${st}`);
+    });
+
+    await test('10: a rejected silent page command leaves the queue; a rejected visible note stays and is named', async () => {
+      await clearAll();
+      await inFrame(`(() => {
+        parent.postMessage({ type: 'pc:queue', item: { kind: 'chat', text: 'page command', silent: true } }, '*');
+        parent.postMessage({ type: 'pc:queue', item: { kind: 'annotation', text: 'visible note', anchor: { selector: '#target' } } }, '*');
+        return 1;
+      })()`);
+      await sleep(200);
+      await fakeFeedback(400, { error: 'rejected', rejected: [{ index: 0, reason: 'invalid chat item' }, { index: 1, reason: 'invalid annotation item' }] });
+      try {
+        await top("(document.getElementById('send').click(), 1)");
+        await sleep(500);
+      } finally { await realFeedback(); }
+      assert.deepStrictEqual(await queueTexts(), ['visible note']);
+      const st = await statusText();
+      assert.ok(/visible note/.test(st) && /invalid annotation item/.test(st), `status: ${st}`);
     });
 
     await test('7: the chat box text is back after a tab reload, and gone after a send', async () => {
