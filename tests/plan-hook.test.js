@@ -33,12 +33,14 @@ function post(p, body) {
   });
 }
 
-function sessionOpen(key) {
+// Open AND touched by this hook run: the session stays open from the previous
+// test, and a verdict posted before the hook starts is (rightly) dropped as stale.
+function sessionOpen(key, after = 0) {
   return new Promise((resolve, reject) => {
     http.get({ host: '127.0.0.1', port, path: '/api/sessions', agent: false }, res => {
       let data = '';
       res.on('data', c => { data += c; });
-      res.on('end', () => resolve(JSON.parse(data).sessions.some(x => x.key === key && x.status === 'open')));
+      res.on('end', () => resolve(JSON.parse(data).sessions.some(x => x.key === key && x.status === 'open' && Date.parse(x.updatedAt) >= after)));
     }).on('error', reject);
   });
 }
@@ -46,6 +48,7 @@ function sessionOpen(key) {
 // Run the hook with the given stdin; `browser` acts once the session exists.
 function runHook(input, browser, extraEnv = {}) {
   return new Promise(resolve => {
+    const spawnedAt = Date.now();
     const child = spawn(process.execPath, [CLI, 'plan-hook', '--no-open'], { env: { ...env, ...extraEnv } });
     let out = '';
     child.stdout.on('data', c => { out += c; });
@@ -58,7 +61,7 @@ function runHook(input, browser, extraEnv = {}) {
         if (busy) return;
         busy = true;
         const key = sessionKeyFor(canonicalizeArtifactPath(file)); // realpath only once the hook wrote the file
-        const open = await sessionOpen(key).catch(() => false);
+        const open = await sessionOpen(key, spawnedAt).catch(() => false);
         const status = open ? await browser(key).catch(() => 0) : 0;
         if (status === 200) clearInterval(poll);
         busy = false;

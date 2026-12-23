@@ -96,7 +96,19 @@ function readServerInfo(stateDir) {
   }
 }
 
-function request(port, method, requestPath, body = null) {
+// A server that accepts the connection but never answers (SIGSTOP, a foreign
+// program on the port) must not hang the CLI: every request has a deadline.
+// /api/show waits up to 15 s for a tab plus up to 3 s to focus one: 30 s clears both.
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM'; // alive, owned by someone else
+  }
+}
+
+function request(port, method, requestPath, body = null, timeoutMs = 30000) {
   return new Promise((resolve, reject) => {
     const payload = body === null ? null : JSON.stringify(body);
     const req = http.request(
@@ -121,8 +133,12 @@ function request(port, method, requestPath, body = null) {
             resolve({ statusCode: res.statusCode, body: {} });
           }
         });
+        res.on('close', () => {
+          if (!res.complete) reject(new Error('canvas server went away mid-reply'));
+        });
       }
     );
+    req.setTimeout(timeoutMs, () => req.destroy(new Error(`no answer from port ${port} in ${timeoutMs} ms`)));
     req.on('error', reject);
     if (payload) req.write(payload);
     req.end();
@@ -131,27 +147,35 @@ function request(port, method, requestPath, body = null) {
 
 async function healthCheck(port) {
   try {
-    const res = await request(port, 'GET', '/health');
+    const res = await request(port, 'GET', '/health', null, 2000);
     return res.body && res.body.app === 'eddie' ? res.body : null;
   } catch {
     return null;
   }
 }
 
+// Numeric compare of "1.2.3" versions: string order puts 0.1.9 after 0.1.16.
+function olderThanCli(version) {
+  const a = String(version).split('.').map(Number);
+  const b = VERSION.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+  return false;
+}
+
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-// Start (or reuse) the detached canvas server and return its port. A version
-// mismatch after an Eddie update restarts the server so browser and CLI never
-// disagree about the protocol.
+// Start (or reuse) the detached canvas server and return its port. A server
+// older than this CLI is restarted after an Eddie update; a newer one is kept:
+// a stale plugin copy of the CLI must never shut down the current server.
 //
 // <stateDir>/managed means a login service (launchd, systemd) runs the server:
 // then the CLI never starts its own. From an agent sandbox that copy could not
 // open a browser, and it would grab the port before the service got back.
 async function ensureServer({ stateDir, port, managedWaitMs = 75000 }) {
   const health = await healthCheck(port);
-  if (health && health.version === VERSION) return port;
+  if (health && !olderThanCli(health.version)) return port;
   if (health) {
     await request(port, 'POST', '/shutdown').catch(() => {});
     for (let i = 0; i < 20 && (await healthCheck(port)); i++) await sleep(100);
@@ -161,7 +185,7 @@ async function ensureServer({ stateDir, port, managedWaitMs = 75000 }) {
     let seen = null;
     for (const until = Date.now() + managedWaitMs; Date.now() < until; await sleep(500)) {
       seen = await healthCheck(port);
-      if (seen && seen.version === VERSION) return port;
+      if (seen && !olderThanCli(seen.version)) return port;
       if (seen) await request(port, 'POST', '/shutdown').catch(() => {});
     }
     throw new Error(
@@ -201,7 +225,9 @@ async function cmdStatus({ stateDir, port }) {
 
 async function cmdOpen(file, args, { stateDir, port }) {
   if (!file) throw new Error('open requires a file path');
-  if (!fs.existsSync(path.resolve(file))) throw new Error(`artifact not found: ${file}`);
+  const stat = fs.statSync(path.resolve(file), { throwIfNoEntry: false });
+  if (!stat) throw new Error(`artifact not found: ${file}`);
+  if (!stat.isFile()) throw new Error(`artifact is not a file: ${file}`);
   await ensureServer({ stateDir, port });
   const res = await request(port, 'POST', '/api/sessions', {
     file: path.resolve(file),
@@ -247,6 +273,11 @@ function awaitRequest(port, file, timeoutMs) {
           } catch {
             reject(new Error('await response was not JSON (server restarted?) - re-run await; feedback is never lost'));
           }
+        });
+        // A crashed server sends no 'end': without this the promise never
+        // settles and the process exits 0 with empty stdout.
+        res.on('close', () => {
+          if (!res.complete) reject(new Error('canvas server went away mid-await - re-run await; feedback is never lost'));
         });
       }
     );
@@ -413,6 +444,7 @@ async function cmdEnd(file, { port }) {
   if (!file) throw new Error('end requires a file path');
   if (!(await healthCheck(port))) return { status: 'no-server' };
   const res = await request(port, 'POST', '/api/end', { file: path.resolve(file) });
+  if (res.statusCode !== 200) throw new Error(res.body.error || `end failed (HTTP ${res.statusCode})`);
   return res.body;
 }
 
@@ -464,15 +496,18 @@ async function cmdServer(args, { stateDir, port }) {
 
 async function main(argv = process.argv.slice(2)) {
   const args = argv.slice();
-  if (args.includes('--help') || args.includes('-h')) {
+  // Values of --reply/--ask/--option may be "-h": they are text, not a help request.
+  const bare = args.filter((a, i) => !VALUE_FLAGS.has(args[i - 1]));
+  if (bare.includes('--help') || bare.includes('-h')) {
     process.stdout.write(`${usage()}\n`);
     return 0;
   }
   const command = args[0] && !args[0].startsWith('--') ? args.shift() : null;
   const stateDir = resolveStateDir();
-  // A running server may sit on a non-default port; trust its recorded info.
-  const recorded = readServerInfo(stateDir);
-  const context = { stateDir, port: (recorded && recorded.port) || resolvePort() };
+  // A running server may sit on a non-default port; trust its recorded info,
+  // unless EDDIE_PORT is set or the recording process is gone (kill -9, reboot).
+  const recorded = process.env.EDDIE_PORT ? null : readServerInfo(stateDir);
+  const context = { stateDir, port: (recorded && pidAlive(recorded.pid) && recorded.port) || resolvePort() };
   if (command === 'plan-hook') {
     // A hook must never print anything but its decision: errors stay silent.
     const decision = await cmdPlanHook(args, context, await readStdin()).catch(() => null);

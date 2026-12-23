@@ -64,8 +64,10 @@ async function main() {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 2, mobile: width < 600 }, sessionId);
       await cdp.send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 EddieTest', acceptLanguage }, sessionId);
       if (clearLang) await ev("try { localStorage.removeItem('eddie:lang') } catch {}");
+      // The old page is 'complete' too: tag it, so the wait below only passes on the new one.
+      await ev('window.__stale = true');
       await cdp.send('Page.navigate', { url }, sessionId);
-      await waitFor(async () => (await ev("document.readyState === 'complete' && !!document.getElementById('langBtn') && document.getElementById('send').textContent.trim().length > 3")) === true,
+      await waitFor(async () => (await ev("!window.__stale && document.readyState === 'complete' && !!document.getElementById('langBtn') && document.getElementById('send').textContent.trim().length > 3")) === true,
         { timeoutMs: 8000, what: 'canvas loaded' });
     }
     const sendLabel = () => ev("document.querySelector('#send [data-i18n]').textContent");
