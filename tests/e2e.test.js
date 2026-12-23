@@ -115,6 +115,13 @@ async function main() {
   // Unique port so the test never collides with a user's real canvas server.
   const port = 20000 + Math.floor(Math.random() * 20000);
   const env = { EDDIE_STATE_DIR: stateDir, EDDIE_PORT: String(port) };
+  // An agent await that never wakes must fail the file, not hang it with the server up (F59).
+  setTimeout(() => {
+    console.log('  ✗ timed out');
+    cli(env, ['stop']);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    process.exit(1);
+  }, 240000).unref();
   let key = null;
 
   try {

@@ -141,6 +141,10 @@ async function main() {
   })) passed++; else failed++;
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eddie-server-'));
+  process.once('exit', () => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    for (const f of ['eddie-outside.txt', 'eddie-outside.html']) fs.rmSync(path.join(os.tmpdir(), f), { force: true });
+  });
   const artifact = path.join(tmp, 'demo.plan.md');
   fs.writeFileSync(artifact, '# Plan: Demo\n\n## Files to Change\n\n| File | Action |\n|---|---|\n| `a.js` | UPDATE |\n');
   const htmlArtifact = path.join(tmp, 'report.html');
@@ -1289,9 +1293,6 @@ async function main() {
     assert.strictEqual(await healthCheck(freePort), null);
   })) passed++; else failed++;
 
-  fs.rmSync(tmp, { recursive: true, force: true });
-  fs.rmSync(path.join(os.tmpdir(), 'eddie-outside.txt'), { force: true });
-
   console.log('\n' + '='.repeat(40));
   console.log(`Passed: ${passed}`);
   console.log(`Failed: ${failed}`);
@@ -1300,6 +1301,8 @@ async function main() {
   process.exit(failed > 0 ? 1 : 0);
 }
 
+// An await that never wakes must fail the file, not hang it (F59); exit still cleans up.
+setTimeout(() => { console.log('  ✗ timed out'); process.exit(1); }, 240000).unref();
 main().catch(err => {
   console.error(err);
   console.log('Passed: 0');

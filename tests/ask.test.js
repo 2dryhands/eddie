@@ -44,6 +44,7 @@ const CLI = path.join(__dirname, '..', 'eddie.js');
 async function main() {
   console.log('\n=== Testing agent questions with ready answers ===\n');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eddie-ask-'));
+  process.once('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
   const stateDir = path.join(tmp, 'state');
   const store = createSessionStore({ stateDir });
   const canvas = createPlanCanvasServer({ store, version: '9.9.9-test', idleTimeoutMs: 0 });

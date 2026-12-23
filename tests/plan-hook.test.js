@@ -18,6 +18,12 @@ const port = 20000 + Math.floor(Math.random() * 20000);
 const env = { ...process.env, EDDIE_STATE_DIR: stateDir, EDDIE_PORT: String(port) };
 
 let failed = false;
+const children = []; // hook processes, killed with the server on any exit
+function cleanup() {
+  for (const c of children) c.kill('SIGKILL');
+  spawnSync(process.execPath, [CLI, 'stop'], { env });
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
 async function test(name, fn) {
   try { await fn(); console.log(`  ✓ ${name}`); } catch (err) { failed = true; console.log(`  ✗ ${name}\n    ${err.stack}`); }
 }
@@ -50,6 +56,7 @@ function runHook(input, browser, extraEnv = {}) {
   return new Promise(resolve => {
     const spawnedAt = Date.now();
     const child = spawn(process.execPath, [CLI, 'plan-hook', '--no-open'], { env: { ...env, ...extraEnv } });
+    children.push(child);
     let out = '';
     child.stdout.on('data', c => { out += c; });
     child.on('close', code => resolve({ code, out: out.trim(), json: out.trim() ? JSON.parse(out) : null }));
@@ -84,7 +91,7 @@ const hookInput = (extra = {}) => ({
   tool_input: { plan: fs.readFileSync(planFile, 'utf8'), planFilePath: planFile, ...extra }
 });
 
-setTimeout(() => { console.log('  ✗ timed out'); process.exit(1); }, 60000).unref();
+setTimeout(() => { console.log('  ✗ timed out'); cleanup(); process.exit(1); }, 60000).unref();
 (async () => {
   console.log('\n=== plan mode hook ===\n');
   try {
@@ -135,6 +142,14 @@ setTimeout(() => { console.log('  ✗ timed out'); process.exit(1); }, 60000).un
       assert.deepStrictEqual(openTasks(), [], 'a note written into the approved plan is closed in the canvas');
     });
 
+    await test('slow hook start on an already-open session: approve still lands (F60)', async () => {
+      const slow = path.join(tmp, 'slowstart.js'); // the hook takes 300 ms to boot, as on a loaded machine
+      fs.writeFileSync(slow, 'const t = Date.now() + 300; while (Date.now() < t);\n');
+      const r = await runHook(hookInput(), key => post(`/api/session/${key}/feedback`, {
+        items: [{ kind: 'verdict', verdict: 'approve' }] }), { NODE_OPTIONS: `--require ${slow}` });
+      assert.strictEqual(r.json.hookSpecificOutput.decision.behavior, 'allow');
+    });
+
     await test('verdict clicked before the revision does not approve it; notes still arrive', async () => {
       const r1 = await runHook(hookInput(), async key => {
         const st = await post(`/api/session/${key}/feedback`, { items: [{ kind: 'chat', text: 'Rename step 1' }] });
@@ -174,8 +189,7 @@ setTimeout(() => { console.log('  ✗ timed out'); process.exit(1); }, 60000).un
       assert.ok(fs.existsSync(path.join(stateDir, 'plans', 'sess_2.md')));
     });
   } finally {
-    spawnSync(process.execPath, [CLI, 'stop'], { env });
-    fs.rmSync(tmp, { recursive: true, force: true });
+    cleanup();
   }
   process.exit(failed ? 1 : 0);
 })();

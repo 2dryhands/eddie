@@ -54,6 +54,7 @@ async function startServer(tmp, trustedHosts) {
 async function main() {
   console.log('\n=== Testing trusted external hosts ===\n');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eddie-trusted-'));
+  process.once('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
   const artifact = path.join(tmp, 'plan.md');
   fs.writeFileSync(artifact, '# Plan\n\n## Step\n');
   const tunnel = { host: TUNNEL, origin: `https://${TUNNEL}` };

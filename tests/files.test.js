@@ -46,6 +46,7 @@ const PNG = Buffer.from(PNG_B64, 'base64');
 async function main() {
   console.log('\n=== Testing files from the page ===\n');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eddie-files-'));
+  process.once('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
   const stateDir = path.join(tmp, 'state');
   const filesDir = path.join(stateDir, 'files');
   const store = createSessionStore({ stateDir });

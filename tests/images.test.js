@@ -42,6 +42,7 @@ const PNG = Buffer.from(PNG_B64, 'base64');
 async function main() {
   console.log('\n=== Testing images in notes and chat ===\n');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eddie-images-'));
+  process.once('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
   const stateDir = path.join(tmp, 'state');
   const store = createSessionStore({ stateDir });
   const canvas = createPlanCanvasServer({ store, version: '9.9.9-test', idleTimeoutMs: 0 });
@@ -166,7 +167,9 @@ async function main() {
         await waitFor(() => { got = store.takeFeedback(key); return got.status === 'feedback'; }, { timeoutMs: 4000, what: 'the chat picture at the agent' });
         assert.deepStrictEqual(got.items.map(i => i.kind), ['chat']);
         assert.deepStrictEqual(fs.readFileSync(got.items[0].images[0]), PNG);
-        assert.strictEqual(await top("document.querySelectorAll('#chatThumbs img').length"), 0, 'thumbnail left after send');
+        // The store has the note before the page reads the POST reply that clears the box.
+        await waitFor(async () => (await top("document.querySelectorAll('#chatThumbs img').length")) === 0,
+          { timeoutMs: 3000, what: 'the thumbnail gone after send' });
       });
 
       await test('7: on a 390 px phone ten pictures in the chat box keep Send on screen', async () => {

@@ -120,7 +120,9 @@ function runTests() {
   })) passed++; else failed++;
 
   if (test('silent chat: a page command reaches the agent but not the chat log or the task list', () => {
-    const { artifact, store } = makeFixture();
+    const fx = makeFixture();
+    fixtures.push(fx);
+    const { artifact, store } = fx;
     const key = store.open(artifact).session.key;
     store.queueFeedback(key, [{ kind: 'chat', text: 'pult:show abc -\n', silent: true }, { kind: 'chat', text: 'hi', silent: 'yes' }]);
     assert.deepStrictEqual(store.get(key).chat.map(e => e.text), ['hi']);

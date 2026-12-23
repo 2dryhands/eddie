@@ -32,7 +32,7 @@ async function waitFor(predicate, { timeoutMs = 5000, intervalMs = 50, what = 'c
 
 
 
-function launchChrome() {
+function launchChrome({ timeoutMs = 60000 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eddie-cdp-'));
   const child = spawn(CHROME, [
     '--headless=new',
@@ -52,10 +52,18 @@ function launchChrome() {
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
   // A test killed from outside (run-all's per-file limit) must not leave its Chrome behind.
   process.once('SIGTERM', () => process.exit(143));
-  process.once('exit', () => { try { child.kill('SIGKILL'); } catch { /* already gone */ } });
+  // Exit also drops the profile: a test that throws before its finally (a failed
+  // Cdp.connect) still leaves nothing behind.
+  process.once('exit', () => {
+    try { child.kill('SIGKILL'); } catch { /* already gone */ }
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* helpers still flushing */ }
+  });
   return new Promise((resolve, reject) => {
     let buf = '';
-    const timer = setTimeout(() => reject(new Error('no DevTools endpoint:\n' + buf)), 60000);
+    const timer = setTimeout(() => {
+      child.removeAllListeners('exit'); // the timeout is the reason, not "chrome exited null"
+      closeChrome(child, dir).then(() => reject(Object.assign(new Error('no DevTools endpoint:\n' + buf), { child })));
+    }, timeoutMs);
     child.stderr.on('data', d => {
       buf += d;
       const m = /DevTools listening on (ws:\/\/\S+)/.exec(buf);
