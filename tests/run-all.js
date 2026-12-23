@@ -6,7 +6,7 @@ const path = require('path');
 // `--quick` (smoke.py / quick verify) skips them; plain `npm test` (verify --full) runs everything.
 const HEAVY = ['e2e.test.js', 'socket-budget.test.js', 'drafts.test.js', 'closed-page.test.js', 'live-feed.test.js', 'mobile.test.js', 'site.test.js', 'plan-hook.test.js', 'images.test.js', 'files.test.js', 'ask.test.js', 'cli.test.js', 'save-overwrite.test.js', 'input-loss.test.js', 'sandbox-escape.test.js'];
 const quick = process.argv.includes('--quick');
-const files = ['i18n.test.js', 'plugin.test.js', 'sessions.test.js', 'markdown.test.js', 'server.test.js', 'trusted-hosts.test.js', 'feedback-loss.test.js', 'cross-site.test.js', ...(quick ? [] : HEAVY)];
+const files = ['i18n.test.js', 'plugin.test.js', 'sessions.test.js', 'retention.test.js', 'markdown.test.js', 'server.test.js', 'trusted-hosts.test.js', 'feedback-loss.test.js', 'cross-site.test.js', ...(quick ? [] : HEAVY)];
 // A hung file must fail loudly, not hang the gate: closed-page.test.js once sat here for 9 minutes.
 const FILE_TIMEOUT_MS = 300000;
 let failed = false;
