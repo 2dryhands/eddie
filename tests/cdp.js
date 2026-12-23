@@ -42,6 +42,10 @@ function launchChrome() {
     '--no-default-browser-check',
     '--disable-extensions',
     '--disable-background-timer-throttling',
+    // macOS drops a headless renderer to background priority even with the tab
+    // visible: it then sleeps for seconds between CDP calls, and timers
+    // (a 650 ms save, a 140 ms reload) fire late or not at all inside a wait.
+    '--disable-renderer-backgrounding',
     // Ubuntu 23.10+ blocks Chrome's user-namespace sandbox for unprivileged users (CI runners).
     ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     'about:blank'

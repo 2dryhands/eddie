@@ -198,9 +198,10 @@ async function main() {
         await sleep(800); // the SDK posted pc:save at ~650 ms, the chrome flushes at ~1000 ms
         const agent = '<!DOCTYPE html><html><body><p id="t">AGENT REWRITE v2</p></body></html>';
         fs.writeFileSync(edit, agent);
-        await sleep(2500);
+        // Wait for the event, not a fixed time: on a loaded machine the reload lands late, not never.
+        await waitFor(async () => (await frameText()) === 'AGENT REWRITE v2', { timeoutMs: 8000, what: 'the frame shows the agent version' });
+        await sleep(500); // the stale save, if it was still queued, has had its turn
         assert.strictEqual(fs.readFileSync(edit, 'utf8'), agent, 'the stale edit was written over the agent');
-        assert.strictEqual(await frameText(), 'AGENT REWRITE v2', 'the frame still shows the old version');
       });
     } finally {
       await closeChrome(child, dir);
