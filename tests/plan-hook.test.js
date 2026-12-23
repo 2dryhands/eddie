@@ -9,7 +9,7 @@ const http = require('http');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { canonicalizeArtifactPath, sessionKeyFor } = require('../lib/sessions');
+const { canonicalizeArtifactPath, createSessionStore, sessionKeyFor } = require('../lib/sessions');
 
 const CLI = path.join(__dirname, '..', 'eddie.js');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eddie-planhook-'));
@@ -72,6 +72,11 @@ function runHook(input, browser, extraEnv = {}) {
 }
 
 const planFile = path.join(tmp, 'plans', 'auth.md');
+// Tasks of the plan's session still 'sent' — read straight from the server's state file.
+const openTasks = () => {
+  const session = createSessionStore({ stateDir }).get(sessionKeyFor(canonicalizeArtifactPath(planFile)));
+  return (session.tasks || []).filter(t => t.status === 'sent').map(t => t.text);
+};
 fs.mkdirSync(path.dirname(planFile), { recursive: true });
 fs.writeFileSync(planFile, '# Plan: auth\n\n1. Extract token check\n2. Add tests\n');
 const hookInput = (extra = {}) => ({
@@ -107,6 +112,7 @@ setTimeout(() => { console.log('  ✗ timed out'); process.exit(1); }, 60000).un
       assert.strictEqual(d.decision.behavior, 'deny');
       assert.ok(d.decision.message.includes('Split step 2 into unit and e2e'));
       assert.ok(d.decision.message.includes('ExitPlanMode'));
+      assert.deepStrictEqual(openTasks(), [], 'a note handed to the agent does not hang in the canvas as not done');
     });
 
     await test('revised plan, approve → allow with the plan from disk in updatedInput', async () => {
@@ -126,6 +132,7 @@ setTimeout(() => { console.log('  ✗ timed out'); process.exit(1); }, 60000).un
       const d = r.json.hookSpecificOutput.decision;
       assert.strictEqual(d.behavior, 'allow');
       assert.ok(/Reviewer notes[\s\S]*Keep the old endpoint for a week/.test(d.updatedInput.plan));
+      assert.deepStrictEqual(openTasks(), [], 'a note written into the approved plan is closed in the canvas');
     });
 
     await test('verdict clicked before the revision does not approve it; notes still arrive', async () => {

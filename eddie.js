@@ -428,6 +428,13 @@ async function cmdPlanHook(args, context, stdin) {
     } else {
       continue; // only a rating: nothing to act on, keep waiting
     }
+    // The hook has no later await to pass --resolve on: close the notes' tasks
+    // here, or they hang in the canvas as not done. Best-effort.
+    const note = approved ? 'added to the plan under Reviewer notes' : 'handed to the agent to revise the plan';
+    const resolutions = notes.filter(n => n.id).map(n => ({ id: n.id, status: approved ? 'done' : 'answered', note }));
+    if (resolutions.length) {
+      await request(context.port, 'POST', `/api/session/${opened.url.split('/canvas/')[1]}/resolve`, { resolutions }).catch(() => null);
+    }
     return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } };
   }
 }
