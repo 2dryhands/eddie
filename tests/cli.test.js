@@ -206,6 +206,33 @@ async function run() {
     }
   })) passed++; else failed++;
 
+  if (await test('F24/F51: --reply, --ask and --resolve reach a session stored under the old-scheme key', async () => {
+    const { canonicalizeArtifactPath, legacySessionKeyFor, sessionKeyFor } = require('../lib/sessions');
+    const nfd = path.join(tmp, 'отчёт-й.md'.normalize('NFD'));
+    fs.writeFileSync(nfd, '# r\n');
+    const legacy = legacySessionKeyFor(nfd);
+    assert.notStrictEqual(sessionKeyFor(canonicalizeArtifactPath(nfd)), legacy, 'precondition: old and new keys differ for an NFD path');
+    const hits = [];
+    const fake = http.createServer((req, res) => {
+      if (req.url.startsWith('/health')) return res.end(JSON.stringify({ app: 'eddie', version: '0.0.0' }));
+      if (req.url.startsWith('/api/await')) return res.end(JSON.stringify({ status: 'ended', endedBy: 'agent' }));
+      const m = req.url.match(/^\/api\/session\/([a-f0-9]{12})\/(reply|resolve)$/);
+      req.resume();
+      if (m && m[1] === legacy) { hits.push(m[2]); return res.end(JSON.stringify({ ok: true, updated: 1 })); }
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: 'unknown session' }));
+    });
+    const port = await listen(fake);
+    try {
+      const env = { EDDIE_STATE_DIR: path.join(tmp, 'legacy-state'), EDDIE_PORT: String(port) };
+      const res = await runCli(['await', nfd, '--reply', 'done', '--ask', 'ok?', '--option', 'yes', '--option', 'no', '--resolve', 't1:done:fixed'], env);
+      assert.strictEqual(res.code, 0, res.stdout);
+      assert.deepStrictEqual(hits, ['reply', 'reply', 'resolve']);
+    } finally {
+      await new Promise(r => fake.close(r));
+    }
+  })) passed++; else failed++;
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('\n' + '='.repeat(40));
   console.log(`Passed: ${passed}`);

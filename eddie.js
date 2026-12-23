@@ -26,6 +26,7 @@ const {
   askOptionsProblem,
   canonicalizeArtifactPath,
   createSessionStore,
+  legacySessionKeyFor,
   resolveStateDir,
   sessionKeyFor
 } = require('./lib/sessions');
@@ -106,6 +107,16 @@ function pidAlive(pid) {
   } catch (error) {
     return error.code === 'EPERM'; // alive, owned by someone else
   }
+}
+
+// A session opened before keys were canonicalised (or by an older server) may
+// sit under the old-scheme key; on 404 try that one before giving up.
+async function postToSession(port, file, action, body) {
+  const key = sessionKeyFor(canonicalizeArtifactPath(file));
+  const res = await request(port, 'POST', `/api/session/${key}/${action}`, body);
+  const legacy = legacySessionKeyFor(file);
+  if (res.statusCode !== 404 || legacy === key) return res;
+  return request(port, 'POST', `/api/session/${legacy}/${action}`, body);
 }
 
 function request(port, method, requestPath, body = null, timeoutMs = 30000) {
@@ -316,8 +327,7 @@ async function cmdAwait(file, args, { stateDir, port }) {
   }
   const reply = valueAfter(args, '--reply');
   if (reply) {
-    const key = sessionKeyFor(canonicalizeArtifactPath(file));
-    const res = await request(port, 'POST', `/api/session/${key}/reply`, { text: reply });
+    const res = await postToSession(port, file, 'reply', { text: reply });
     if (res.statusCode !== 200) {
       process.stderr.write(
         `[eddie] --reply failed (HTTP ${res.statusCode}): ${res.body.error || 'unknown error'} — the reply did not reach the canvas; the await below still runs\n`
@@ -325,14 +335,12 @@ async function cmdAwait(file, args, { stateDir, port }) {
     }
   }
   if (ask) {
-    const key = sessionKeyFor(canonicalizeArtifactPath(file));
-    const res = await request(port, 'POST', `/api/session/${key}/reply`, { text: ask, options });
+    const res = await postToSession(port, file, 'reply', { text: ask, options });
     if (res.statusCode !== 200) throw new Error(`--ask failed (HTTP ${res.statusCode}): ${res.body.error || 'unknown error'}`);
   }
   const resolutions = parseResolveArgs(args);
   if (resolutions.length) {
-    const key = sessionKeyFor(canonicalizeArtifactPath(file));
-    const res = await request(port, 'POST', `/api/session/${key}/resolve`, { resolutions });
+    const res = await postToSession(port, file, 'resolve', { resolutions });
     if (res.statusCode !== 200) {
       process.stderr.write(
         `[eddie] --resolve failed (HTTP ${res.statusCode}): ${res.body.error || 'unknown error'} — tasks may still show unresolved; the await below still runs\n`
