@@ -43,7 +43,7 @@ calls `eddie await plan.md`, which blocks until the human responds.
   press Enter to queue it. Notes stack up in the panel until you press
   **Send**.
 - **Edit the text in place.** Select words and type the replacement; the agent
-  gets an exact `before → after` and applies it as is.
+  gets `before → after` and changes just those words, keeping the formatting.
 - **Chat.** A message box under the document for anything that isn't tied to
   one spot.
 - **Ship it.** Final acceptance: the agent commits the work, reports back and
@@ -118,10 +118,14 @@ terminal. Turn it off with `EDDIE_PLAN_REVIEW=off`.
 
 ## Protocol, briefly
 
-`await` returns JSON with items of five kinds: `chat` (a message),
-`annotation` (a comment anchored to an element), `edit` (an exact text
-replacement, `before → after`), `verdict` (`approve` / `request-changes`) and
-`rating` (a design score). Example:
+`await` returns JSON with items of six kinds: `chat` (a message),
+`annotation` (a comment anchored to an element), `edit` (a text replacement,
+`before → after`), `verdict` (`approve` / `request-changes`), `rating` (a
+design score) and `answer` (a click on a button from `--ask`: `question`,
+`answer`, `index`, `askId`). `edit.before` is the text as the page shows it —
+whitespace and line breaks collapsed to one space, no Markdown or HTML markup —
+so find it in the source allowing for line breaks and markup near
+`anchor.selector`, and replace only the visible words. Example:
 
 ```json
 {
@@ -155,6 +159,7 @@ go from pending to resolved. The full agent-side contract is in
 eddie                       server status and open sessions
 eddie open <file>           open (or resume) a review   --no-open --reopen --new-tab
 eddie await <file>          block until the human responds   --reply <msg> --resolve <id>:<status>:<note>
+                            --ask "<question>" --option A --option B   (2–6 answer buttons)
 eddie end <file>            end the review as the agent
 eddie stop                  shut the server down
 ```

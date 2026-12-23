@@ -123,9 +123,13 @@ eddie await plan.md --ask "Which layout for the pricing block?" \
   `pc:queue` / `pc:queue-and-send` as `files: [dataURL | { name, data }]`,
   ≤10 MB each, ≤10 per item.
 - `kind: "edit"` — the human selected text and typed a replacement. Carries
-  `edit.before` and `edit.after`. Apply it to the artifact file as an
-  **exact text replacement** of `before` with `after` — do not paraphrase,
-  reformat, or "improve" it beyond what they typed. The server never sends
+  `edit.before` and `edit.after`. `before` is the text **as the page shows
+  it**: whitespace and line breaks collapsed to one space, no Markdown or HTML
+  markup (`**bold**`, `[link](…)`, `` `code` ``, tags, `&amp;`). So it may not
+  appear in the source byte for byte — find it near `anchor.selector`,
+  allowing for line breaks and markup, and replace only the visible words
+  with `after`, keeping the markup around them. Do not paraphrase, reformat,
+  or "improve" it beyond what they typed. The server never sends
   a no-op edit (identical before/after is rejected upstream), so every
   `edit` item is a real change to make.
 - `kind: "verdict"` — `approve` (the chrome's **Ship it** button) is final

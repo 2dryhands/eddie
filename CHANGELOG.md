@@ -5,9 +5,11 @@ while the major version is 0, any minor release may change behaviour.
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-12-22
+
 ### Added
-- Files from the page: an item posted with `files` (data URLs of any type — PDF, spreadsheet —, bare or `{ name, data }`, up to 10 MB each) reaches the agent as `files` with absolute paths; the extension comes from the name, else the type.
-- Questions with answer buttons: `eddie await <file> --ask "<question>" --option A --option B` (2–6 options) shows the buttons in the canvas chat; the click comes back as `{ kind: "answer", question, answer, index }`.
+- Files from the page: an item posted with `files` (data URLs of any type (PDF, spreadsheet), bare or `{ name, data }`, up to 10 MB each) reaches the agent as `files` with absolute paths; the extension comes from the name, else the type.
+- Questions with answer buttons: `eddie await <file> --ask "<question>" --option A --option B` (2–6 options) shows the buttons in the canvas chat; the click comes back as `{ kind: "answer", question, answer, index, askId }`.
 - Pictures in notes and chat: paste, drop or attach (📎) a PNG, JPEG, GIF or WebP in the note card or the message box; the agent gets `images` with absolute paths to the files.
 - Plan mode review: when Claude Code asks to approve a plan, the plan opens in the canvas by itself (a `PermissionRequest` hook on `ExitPlanMode`); Ship it approves, notes send the agent back to revise. `EDDIE_PLAN_REVIEW=off` keeps the terminal prompt.
 - Claude Code plugin: `/plugin install eddie --marketplace 2dryhands/eddie` installs the CLI and the skill in one line.
