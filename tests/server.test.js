@@ -1162,6 +1162,48 @@ async function main() {
     }
   })) passed++; else failed++;
 
+  // 23.12: Chrome put background tabs to sleep, their pings stopped, and every
+  // `open` added a copy — 18 pages sat in 2–3 tabs each.
+  if (await test('show: a fresh tab closes the older copies of its page, and only once it is up', async () => {
+    const chrome = []; // [{ id, url }] — the fake browser's tab strip
+    const streams = [];
+    let nextId = 1;
+    let connect = true;
+    let srv;
+    const browser = {
+      launch: async url => {
+        chrome.push({ id: nextId++, url });
+        if (connect) setTimeout(() => streams.push(openSse(srv.server.address().port, url.split('/').pop())), 30);
+        return { ok: true };
+      },
+      focus: async () => false, // asleep: the server can't see it, focus can't find it — the case that piled up tabs
+      tabIds: async url => chrome.filter(t => t.url === url).map(t => t.id),
+      closeTabs: async ids => { for (const id of ids) chrome.splice(chrome.findIndex(t => t.id === id), 1); }
+    };
+    srv = createPlanCanvasServer({ store: createSessionStore({ stateDir: path.join(tmp, 'dedup-state') }), idleTimeoutMs: 0, browser, tabWaitMs: 400 });
+    const p = (await srv.listen(0)).port;
+    const show = async (key, newTab) => jsonBody(await request(p, 'POST', '/api/show', { body: { key, newTab } }));
+    try {
+      const key = jsonBody(await request(p, 'POST', '/api/sessions', { body: { file: artifact } })).key;
+      const other = jsonBody(await request(p, 'POST', '/api/sessions', { body: { file: path.join(__dirname, '..', 'README.md') } })).key;
+      const url = `http://127.0.0.1:${p}/canvas/${key}`;
+      chrome.push({ id: 900, url: `http://127.0.0.1:${p}/canvas/${other}` }); // another page: never touched
+      assert.strictEqual((await show(key)).browser, 'opened');
+      assert.deepStrictEqual(chrome.map(t => t.id), [900, 1]);
+      assert.strictEqual((await show(key, true)).browser, 'opened');
+      assert.deepStrictEqual(chrome.map(t => t.id), [900, 2], 'the new tab replaced the old copy');
+      connect = false;
+      streams.forEach(s => s.close());
+      await waitFor(() => !srv.hasLiveTab(key));
+      assert.strictEqual((await show(key)).browser, 'not opened');
+      assert.deepStrictEqual(chrome.map(t => t.id), [900, 2, 3], 'no new tab came up: the old one stays, nobody is left without the page');
+      assert.ok(chrome.every(t => t.id === 900 || t.url === url));
+    } finally {
+      streams.forEach(s => s.close());
+      await srv.close();
+    }
+  })) passed++; else failed++;
+
   if (await test('show: a fresh tab in a hidden window (ping only) counts as opened; an old parked tab never passes for a new one', async () => {
     let onLaunch = () => {};
     const pingStore = createSessionStore({ stateDir: path.join(tmp, 'ping-state') });

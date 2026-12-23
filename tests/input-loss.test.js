@@ -22,6 +22,11 @@
  *   9  a note whose only picture failed to upload is not queued empty
  *  10  a rejected page command (silent, no pill to remove) leaves the queue;
  *      a rejected visible note stays and is named in the error
+ *  11  a second tab of the page has the first's queued note and chat text
+ *      (Eddie closes older copies of a page), and a send in one empties the other
+ *  12  a note added in another tab during a send stays; the sent one never goes twice
+ *  13  two pre-localStorage tabs reloaded one after the other hand both their
+ *      notes and chat text to a fresh tab already open
  *
  * Run with: node tests/input-loss.test.js
  */
@@ -125,7 +130,7 @@ async function main() {
       return document.visibilityState;
     })()`);
     const chatValue = () => top("document.getElementById('chatInput').value");
-    const queueTexts = () => top("JSON.stringify(JSON.parse(sessionStorage.getItem('eddie:queue:' + location.pathname.split('/').pop()) || '[]').map(i => i.text))")
+    const queueTexts = () => top("JSON.stringify(JSON.parse(localStorage.getItem('eddie:queue:' + location.pathname.split('/').pop()) || '[]').map(i => i.text))")
       .then(v => JSON.parse(v || 'null'));
     const statusText = () => top("document.getElementById('sendStatus').textContent");
     async function typeChat(text) {
@@ -267,7 +272,7 @@ async function main() {
       } finally { await realFeedback(); }
       assert.deepStrictEqual(await queueTexts(), ['handoff note']);
       assert.strictEqual(await chatValue(), 'handoff text');
-      assert.strictEqual(await top("sessionStorage.getItem('eddie:composer:' + location.pathname.split('/').pop()) !== null"), true, 'composer draft dropped');
+      assert.strictEqual(await top("localStorage.getItem('eddie:composer:' + location.pathname.split('/').pop()) !== null"), true, 'composer draft dropped');
       const st = await statusText();
       assert.ok(/invalid annotation item/.test(st), `status: ${st}`);
       assert.strictEqual(await top("document.getElementById('send').disabled"), false, 'the page closed itself');
@@ -317,6 +322,98 @@ async function main() {
       await cdp.send('Page.reload', {}, sessionId);
       await waitBuild(build);
       assert.strictEqual(await chatValue(), '');
+    });
+
+    // 23.12: Eddie closes a page's older tabs when it opens a fresh one. What sat
+    // unsent in the old tab must be in the new one, not gone with the old tab.
+    await test('11: a second tab of the page has the first tab\'s queued note and chat text; sending in one empties the other', async () => {
+      await clearAll();
+      await inFrame("(parent.postMessage({ type: 'pc:queue', item: { kind: 'annotation', text: 'note from the old tab', anchor: { selector: '#target' } } }, '*'), 1)");
+      await typeChat('text from the old tab');
+      await waitFor(async () => (await queueTexts()).length === 1, { what: 'the note in the queue' });
+      const second = await cdp.send('Target.createTarget', { url: `http://127.0.0.1:${port}/canvas/${key}` });
+      const sid2 = (await cdp.send('Target.attachToTarget', { targetId: second.targetId, flatten: true })).sessionId;
+      await cdp.send('Runtime.enable', {}, sid2);
+      const top2 = expr => evaluate(cdp, sid2, expr);
+      try {
+        await waitFor(async () => (await top2("document.getElementById('chatInput') && document.getElementById('chatInput').value")) === 'text from the old tab',
+          { timeoutMs: 8000, what: 'the chat text in the new tab' });
+        assert.match(await top2("document.getElementById('queue').textContent"), /note from the old tab/);
+        await top("(document.getElementById('send').click(), 1)");
+        await waitFor(() => drain().some(g => g === 'annotation:note from the old tab'), { timeoutMs: 4000, what: 'the note at the agent' });
+        await waitFor(async () => !/note from the old tab/.test(await top2("document.getElementById('queue').textContent")),
+          { timeoutMs: 4000, what: 'the sent note gone from the other tab' });
+      } finally {
+        await cdp.send('Target.closeTarget', { targetId: second.targetId }).catch(() => {});
+      }
+    });
+
+    await test('12: another tab adds a note while this one sends: the sent note leaves the queue, the new one stays', async () => {
+      await clearAll();
+      await inFrame("(parent.postMessage({ type: 'pc:queue', item: { kind: 'annotation', text: 'sent once', anchor: { selector: '#target' } } }, '*'), 1)");
+      await waitFor(async () => (await queueTexts()).length === 1, { what: 'the note in the queue' });
+      const second = await cdp.send('Target.createTarget', { url: `http://127.0.0.1:${port}/canvas/${key}` });
+      const sid2 = (await cdp.send('Target.attachToTarget', { targetId: second.targetId, flatten: true })).sessionId;
+      await cdp.send('Runtime.enable', {}, sid2);
+      const top2 = expr => evaluate(cdp, sid2, expr);
+      await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 500, downloadThroughput: -1, uploadThroughput: -1 }, sessionId);
+      try {
+        await waitFor(async () => /sent once/.test(await top2("document.getElementById('queue') ? document.getElementById('queue').textContent : ''")), { timeoutMs: 8000, what: 'the second tab up' });
+        await top("(document.getElementById('send').click(), 1)");
+        await sleep(150);
+        // what the other tab's persistQueue writes when a note is added there
+        await top2(`(() => { const k = 'eddie:queue:${key}'; const q = JSON.parse(localStorage.getItem(k) || '[]');
+          q.push({ kind: 'annotation', text: 'added elsewhere', anchor: { selector: '#target' } }); localStorage.setItem(k, JSON.stringify(q)); return 1; })()`);
+        await waitFor(() => drain().includes('annotation:sent once'), { timeoutMs: 4000, what: 'the note at the agent' });
+        await waitFor(async () => !(await top("document.getElementById('send').disabled")), { timeoutMs: 4000, what: 'send settled' });
+        assert.deepStrictEqual(await queueTexts(), ['added elsewhere'], 'the sent note would go out again');
+        assert.strictEqual(got.filter(g => g === 'annotation:sent once').length, 1);
+      } finally {
+        await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }, sessionId);
+        await cdp.send('Target.closeTarget', { targetId: second.targetId }).catch(() => {});
+      }
+    });
+
+    await test('13: two tabs from before the switch hand their notes and chat text to a fresh tab as they reload, one after the other', async () => {
+      await clearAll();
+      const url = `http://127.0.0.1:${port}/canvas/${key}`;
+      const tabs = [];
+      const openTab = async () => {
+        const { targetId } = await cdp.send('Target.createTarget', { url });
+        const sid = (await cdp.send('Target.attachToTarget', { targetId, flatten: true })).sessionId;
+        await cdp.send('Runtime.enable', {}, sid);
+        tabs.push(targetId);
+        const run = expr => evaluate(cdp, sid, expr);
+        await waitFor(async () => (await run("!!document.getElementById('chatInput')")) === true, { timeoutMs: 8000, what: 'a tab up' });
+        return { sid, run };
+      };
+      // what an old build kept in the tab itself (an old build has no storage listener: set it right before its reload)
+      const oldBuild = (run, who) => run(`(() => { const k = '${key}';
+        sessionStorage.setItem('eddie:queue:' + k, JSON.stringify([{ kind: 'annotation', text: 'note ${who}', anchor: { selector: '#target' } }]));
+        sessionStorage.setItem('eddie:composer:' + k, JSON.stringify({ text: 'draft ${who}', images: [] }));
+        return 1; })()`);
+      try {
+        const b = await openTab();
+        const fresh = await openTab();
+        assert.strictEqual(await fresh.run("document.getElementById('chatInput').value"), '');
+        await oldBuild(top, 'A');
+        await cdp.send('Page.reload', {}, sessionId); // what closeTabs does to each old copy before closing it
+        await waitBuild(build);
+        await oldBuild(b.run, 'B');
+        await cdp.send('Page.reload', {}, b.sid);
+        await waitFor(async () => (await b.run("document.readyState")) === 'complete', { timeoutMs: 8000, what: 'tab B reloaded' });
+        await waitFor(async () => (await queueTexts()).length === 2, { timeoutMs: 4000, what: 'both notes shared' });
+        assert.deepStrictEqual(await queueTexts(), ['note A', 'note B']);
+        await waitFor(async () => (await fresh.run("document.getElementById('chatInput').value")) === 'draft A\n\ndraft B',
+          { timeoutMs: 4000, what: 'both drafts in the fresh tab' }).catch(async e => {
+          throw new Error(`${e.message}: fresh box ${JSON.stringify(await fresh.run("document.getElementById('chatInput').value"))}, shared ${await top(`localStorage.getItem('eddie:composer:${key}')`)}`);
+        });
+        const freshQueue = await fresh.run("document.getElementById('queue').textContent");
+        assert.ok(/note A/.test(freshQueue) && /note B/.test(freshQueue), `fresh tab queue: ${freshQueue}`);
+        assert.strictEqual(await top(`sessionStorage.getItem('eddie:queue:${key}')`), null);
+      } finally {
+        for (const targetId of tabs) await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+      }
     });
   } finally {
     await closeChrome(child, dir);
