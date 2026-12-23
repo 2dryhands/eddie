@@ -58,6 +58,67 @@ function runTests() {
     assert.ok(path.isAbsolute(abs));
   })) passed++; else failed++;
 
+  // Sweep 23.12, F4/F52: a deleted file under a symlinked folder (/tmp, /var on macOS)
+  // still finds the session opened through the resolved path.
+  if (test('a deleted file reached through a symlinked folder keeps its session', () => {
+    const fx = makeFixture();
+    fixtures.push(fx);
+    const link = `${fx.dir}-link`;
+    fs.symlinkSync(fx.dir, link);
+    fixtures.push({ dir: link });
+    const viaLink = path.join(link, 'demo.plan.md');
+    const { session } = fx.store.open(viaLink);
+    const k1 = canonicalizeArtifactPath(viaLink);
+    fs.rmSync(fx.artifact);
+    assert.strictEqual(canonicalizeArtifactPath(viaLink), k1);
+    assert.strictEqual(fx.store.findByFile(viaLink)?.key, session.key);
+  })) passed++; else failed++;
+
+  // Sweep 23.12, F6: on a case-insensitive disk (APFS) Plan.md and plan.md are one file.
+  if (test('the same file typed in another case finds the same session', () => {
+    const fx = makeFixture();
+    fixtures.push(fx);
+    const file = path.join(fx.dir, 'Plan.md');
+    fs.writeFileSync(file, '# x\n');
+    const lower = path.join(fx.dir, 'plan.md');
+    if (!fs.existsSync(lower)) return; // case-sensitive disk: two different files
+    const { session } = fx.store.open(file);
+    assert.strictEqual(fx.store.findByFile(lower)?.key, session.key);
+  })) passed++; else failed++;
+
+  // Sweep 23.12, F24/F51: «й» written as NFC and as NFD is one file on macOS.
+  const nfc = 'отчёт-й.md';
+  const nfd = nfc.normalize('NFD');
+  if (test('an NFC and an NFD spelling of one name give one key', () => {
+    const fx = makeFixture();
+    fixtures.push(fx);
+    fs.writeFileSync(path.join(fx.dir, nfd), '# x\n');
+    if (!fs.existsSync(path.join(fx.dir, nfc))) return; // normalization-sensitive disk
+    const a = canonicalizeArtifactPath(path.join(fx.dir, nfc));
+    assert.strictEqual(canonicalizeArtifactPath(path.join(fx.dir, nfd)), a);
+    const { session } = fx.store.open(path.join(fx.dir, nfc));
+    assert.strictEqual(fx.store.findByFile(path.join(fx.dir, nfd))?.key, session.key);
+  })) passed++; else failed++;
+
+  // A session saved before the switch to the native, NFC-normalized key: its key was
+  // taken from the JS realpath, so findByFile must still reach it under the old key.
+  if (test('a session keyed by the old scheme is still found by its path', () => {
+    const fx = makeFixture();
+    fixtures.push(fx);
+    const file = path.join(fx.dir, nfd);
+    fs.writeFileSync(file, '# x\n');
+    const oldFile = fs.realpathSync(file);
+    const oldKey = sessionKeyFor(oldFile);
+    fs.mkdirSync(fx.store.stateDir, { recursive: true });
+    fs.writeFileSync(fx.store.stateFile, JSON.stringify({ sessions: {
+      [oldKey]: { key: oldKey, file: oldFile, status: 'open', updatedAt: new Date().toISOString() }
+    } }));
+    const store = createSessionStore({ stateDir: fx.store.stateDir });
+    assert.strictEqual(store.findByFile(file)?.key, oldKey);
+    assert.strictEqual(store.open(file).session.key, oldKey, 'open resumes the old session, no duplicate');
+    assert.strictEqual(store.list().length, 1);
+  })) passed++; else failed++;
+
   if (test('silent chat: a page command reaches the agent but not the chat log or the task list', () => {
     const { artifact, store } = makeFixture();
     const key = store.open(artifact).session.key;
@@ -264,6 +325,57 @@ function runTests() {
     fs.writeFileSync(fx.store.stateFile, '{not json');
     const reloaded = createSessionStore({ stateDir: fx.store.stateDir });
     assert.deepStrictEqual(reloaded.list(), []);
+  })) passed++; else failed++;
+
+  // Sweep 23.12, F26: the unreadable file is kept aside, not overwritten by the next write.
+  if (test('an unreadable state file is kept as sessions.json.corrupt-* before starting fresh', () => {
+    const fx = makeFixture();
+    fixtures.push(fx);
+    fs.mkdirSync(fx.store.stateDir, { recursive: true });
+    fs.writeFileSync(fx.store.stateFile, '{not json');
+    const reloaded = createSessionStore({ stateDir: fx.store.stateDir });
+    reloaded.open(fx.artifact);
+    const kept = fs.readdirSync(fx.store.stateDir).filter(n => n.startsWith('sessions.json.corrupt-'));
+    assert.strictEqual(kept.length, 1);
+    assert.strictEqual(fs.readFileSync(path.join(fx.store.stateDir, kept[0]), 'utf8'), '{not json');
+  })) passed++; else failed++;
+
+  // A full disk while the agent takes notes (server onWake → 500): the notes stay
+  // queued once, a retry delivers them once, and a resent note is not doubled.
+  if (test('a failed write during queue or take neither loses nor doubles notes', () => {
+    const fx = makeFixture();
+    fixtures.push(fx);
+    const key = fx.store.open(fx.artifact).session.key;
+    const write = fs.writeFileSync;
+    const failing = fn => {
+      fs.writeFileSync = () => { throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); };
+      try { assert.throws(fn, /ENOSPC/); } finally { fs.writeFileSync = write; }
+    };
+    failing(() => fx.store.queueFeedback(key, [{ kind: 'chat', text: 'lost?' }]));
+    fx.store.queueFeedback(key, [{ kind: 'chat', text: 'note' }]); // the human resends
+    failing(() => fx.store.takeFeedback(key));
+    assert.strictEqual(fx.store.get(key).pendingFeedback.length, 1);
+    assert.strictEqual(fx.store.get(key).tasks.length, 0);
+    const got = fx.store.takeFeedback(key); // the agent retries
+    assert.deepStrictEqual(got.items.map(i => i.text), ['note']);
+    assert.deepStrictEqual(fx.store.get(key).tasks.map(t => t.text), ['note']);
+    assert.deepStrictEqual(fx.store.get(key).chat.map(e => e.text), ['note']);
+    const reloaded = createSessionStore({ stateDir: fx.store.stateDir });
+    assert.strictEqual(reloaded.takeFeedback(key).status, 'waiting');
+  })) passed++; else failed++;
+
+  // Sweep 23.12, F27: a null or file-less record is skipped, not thrown on by list().
+  if (test('a session record that is not an object or has no file is skipped on load', () => {
+    const fx = makeFixture();
+    fixtures.push(fx);
+    fs.mkdirSync(fx.store.stateDir, { recursive: true });
+    fs.writeFileSync(fx.store.stateFile, JSON.stringify({ sessions: {
+      a: null, c: 'x', d: { key: 'd' }, b: { key: 'b', file: '/tmp/x.md', status: 'open' }
+    } }));
+    const store = createSessionStore({ stateDir: fx.store.stateDir });
+    assert.doesNotThrow(() => store.list());
+    assert.deepStrictEqual(store.list().map(s => s.key), ['b']);
+    assert.doesNotThrow(() => store.hasOpenSessions());
   })) passed++; else failed++;
 
   if (test('a session missing chat/pendingFeedback/tasks arrays is normalized on load, not thrown on', () => {
