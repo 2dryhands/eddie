@@ -151,6 +151,18 @@ function runTests() {
     assert.strictEqual(normalizeFeedbackItem({ kind: 'annotation', text: '', anchor: { selector: 'p' } }, 1), null);
   })) passed++; else failed++;
 
+  if (test('a long selector (deep page, several elements) reaches the agent whole', () => {
+    // selectorFor walks to body (F40) and a multi-pick joins paths with ", ": 500 chars cut it mid-path.
+    const path1 = Array.from({ length: 20 }, (_, i) => `div:nth-of-type(${i + 1})`).join(' > ');
+    const selector = [path1, path1, path1].join(', ');
+    assert.ok(selector.length > 1000);
+    for (const kind of ['annotation', 'edit']) {
+      const item = normalizeFeedbackItem({ kind, text: 'x', anchor: { selector, tag: 'div', snippet: 's' },
+        edit: { before: 'a', after: 'b' } }, 1);
+      assert.strictEqual(item.anchor.selector, selector, `${kind} selector cut`);
+    }
+  })) passed++; else failed++;
+
   if (test('normalizeFeedbackItem accepts edit kind with before/after', () => {
     const item = normalizeFeedbackItem({ kind: 'edit', text: '',
       edit: { before: 'старый текст', after: 'новый текст' },
